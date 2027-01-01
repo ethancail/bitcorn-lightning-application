@@ -1,5 +1,6 @@
 // Every sentence a member reads in the wallet window. Ethan approves these; nothing is
 // worded anywhere else.
+import { LIMITS } from "../server/limits.ts";
 import { MAINNET_ON } from "./config.ts";
 import type { FailureCode, WordsFound } from "./failure.ts";
 
@@ -284,6 +285,7 @@ export const FAILURES: Record<FailureCode, Said> = {
   too_little_usdc: no("Your wallet doesn't hold that much money.", "Use a smaller amount, or add money first."),
   router_paused: no("BitCorn payments are paused right now.", "Try again later. You can still send USDC straight to an address."),
   over_payment_cap: no("This is more than one BitCorn payment can be.", "Split it into smaller payments."),
+  over_member_day: no(`This would bring your payments through BitCorn to more than $${LIMITS.dollars.aMemberADay.toLocaleString("en-US")} in 24 hours.`, "Pay less now, or try again tomorrow."),
   over_daily_cap: no("BitCorn's payments have reached today's limit for everyone together.", "Try again tomorrow."),
   fee_changed: no("BitCorn's fee changed.", "Look at the new figures before you approve."),
   fee_unknown: no("We couldn't read BitCorn's fee, so we can't show you what you'd be agreeing to.", later),

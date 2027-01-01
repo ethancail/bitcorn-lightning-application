@@ -1,6 +1,7 @@
 // Paying and sending: the figures a member agrees to, and the steps between their tap and
 // the network.
 import { formatUnits, getAddress, isAddress, isAddressEqual, parseUnits, type Address, type Hex } from "viem";
+import { DOLLAR, LIMITS } from "../server/limits.ts";
 import type { Client, Prepared } from "./account.ts";
 import { ROUTER, routerAbi, storeName, USDC, usdcAbi } from "./config.ts";
 import type { Answer } from "./conversation.ts";
@@ -58,6 +59,8 @@ export const wasCollected = (client: Client, from: Address, nonce: Hex): Promise
 /** The reasons a payment can't work that we can name now, before anyone is asked to approve it. */
 export async function assertPossible(client: Client, from: Address, action: MoneyAction): Promise<void> {
   if (!canReceive(action.recipient, from)) throw new Failure("cannot_receive");
+  // The server holds to it whatever this page says. What a day still has room for only the server knows: it says so when it is asked for a price, before there is anything to approve.
+  if (action.kind === "pay" && action.amount > BigInt(LIMITS.dollars.aPayment * DOLLAR)) throw new Failure("over_payment_cap");
   if ((await readBalance(client, from)) < action.amount) throw new Failure("too_little_usdc");
   if (action.kind !== "pay") return;
   const read = (functionName: "maxTxAmount" | "dailyVolumeCap" | "currentWindowVolume") =>

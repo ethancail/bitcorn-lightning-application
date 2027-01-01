@@ -115,7 +115,7 @@ export interface Place { id: number; wallet: Address; nonce: number; from: numbe
  * What ran at that nonce: `nothing` we could have paid for, one operation and its cost, or not known yet: `from` is where to go on. `hidden`: the nonce was used by that block, and
  * the record doesn't show by what, so it may have been ours. At most 3 calls.
  */
-export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | { hidden: number } | { hash: Hex; gwei: number } | { from: number }> {
+export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | { hidden: number } | { hash: Hex; gwei: number; success: boolean } | { from: number }> {
   const over = (at: Look) => at.time > BigInt(p.until) + SURE_SECONDS;
   const free = (at: Look) => at.nonce <= BigInt(p.nonce);
   const head = await look(chain, p.wallet, "latest");
@@ -124,7 +124,7 @@ export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | { hid
   if (free(head)) return "nothing";
   const last = least(BigInt(p.from) + SEARCH - 1n, p.ends ? BigInt(p.ends) : head.number);
   const ran = (await ranBetween(chain, p.wallet, BigInt(p.from), last)).find((r) => r.nonce === BigInt(p.nonce));
-  if (ran) return { hash: ran.hash, gwei: ran.gwei };
+  if (ran) return { hash: ran.hash, gwei: ran.gwei, success: ran.success };
   if (p.ends) return Number(last) < p.ends ? { from: Number(last) + 1 } : { hidden: p.ends };
   // As in `outcome`: a node that doesn't know that block's state any more doesn't stop the search.
   const there = last === head.number ? head : await look(chain, p.wallet, last).catch(() => null);

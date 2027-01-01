@@ -52,6 +52,7 @@ test("anything else is refused", () => {
   const create = build({ kind: "create", starter: STARTER, passkey: KEY_A, backup: KEY_B }, ME);
   const cases: Record<string, Parameters<typeof describe>[0]> = {
     "the payment batch rebuilt by hand, plus a third call": batch(usdc("approve", ROUTER, 5_000_000n), settle, usdc("transfer", EVE, 1n)),
+    "two payments in one, so that only the first would be counted": batch(usdc("approve", ROUTER, 10_000_000n), settle, settle),
     "an approval larger than the payment": batch(usdc("approve", ROUTER, maxUint256), settle),
     "an approval to someone else": batch(usdc("approve", EVE, 5_000_000n), settle),
     "ETH along with it": batch({ ...usdc("transfer", BOB, 1n), value: 1n }),

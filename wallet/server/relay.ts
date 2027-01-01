@@ -7,7 +7,7 @@ import { CHAIN_ID, ENTRY_POINT, WALLET_CODE, WALLET_CONTRACT, WALLET_CONTRACT_SL
 import { approvalEnds, COLLECT_SECONDS, describe, mostGas, mostGwei, type Action } from "../src/policy.ts";
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
 import type { Claim, Claimed, Ledger, Source } from "./ledger.ts";
-import { LIMITS, type Purpose } from "./limits.ts";
+import { DOLLAR, LIMITS, type Purpose } from "./limits.ts";
 import { big, nextNonce, outcome } from "./record.ts";
 import type { Sanctions } from "./sanctions.ts";
 import { rpc, Unreachable, UpstreamError, type Chain } from "./upstream.ts";
@@ -30,6 +30,13 @@ export interface Services {
 }
 
 const PURPOSE: Record<Action["kind"], Purpose> = { create: "create", pay: "move", send: "move", collect: "move", finish: "recover", recover: "recover" };
+/** What counts for the limits in dollars. Money sent out and money brought in don't: nobody here can tell whose the other address is (SECURITY.md, "The limits in dollars"). */
+const paysSomebody = (action: Action): bigint => {
+  switch (action.kind) {
+    case "pay": return action.amount;
+    case "create": case "send": case "collect": case "finish": case "recover": return 0n;
+  }
+};
 /** What also works without a ticket, for a wallet that belonged to a member: whoever lost everything may have no node. */
 const ALONE: Partial<Record<Action["kind"], "recover" | "out">> = { send: "out", finish: "recover", recover: "recover" };
 /** viem's floor for a passkey-signed operation; the estimate alone is too low for it. */
@@ -145,6 +152,9 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   const action = allowed(given);
   const moves = action.kind === "pay" || action.kind === "send";
   const collects = action.kind === "collect";
+  // From the bytes that are signed and sent. Before it is made a plain number, and before anybody is asked anything.
+  const pays = paysSomebody(action);
+  if (pays > BigInt(LIMITS.dollars.aPayment * DOLLAR)) throw new No(403, "over_payment_cap");
   // A signature good for long could be asked about for as long, and USDC would turn down one that has ended.
   const left = collects ? Number(action.validBefore) - Math.floor(Date.now() / 1000) : 1;
   if (left <= 0) throw new No(409, "would_fail");
@@ -194,7 +204,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   if (mostGas(op) > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
   const gwei = mostGwei(op);
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
-  const place = { wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), gwei, block };
+  const place = { wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), gwei, block, pays: Number(pays) };
   let claimed: Claimed | undefined;
   for (const way of ways) {
     const said: Claimed = await s.ledger.claim({ ...place, ...way });
@@ -252,7 +262,7 @@ export async function status(body: unknown, s: Services): Promise<Status> {
     || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
   if (!(await s.reads.count("looks", 1, s.source.map((x, i) => [x, LIMITS.looks[i]])))) throw new No(429, "limit_source");
   const { status: said, gwei } = await outcome({ hash, sender: sender as Address, nonce, block, until: until as number }, s.chain);
-  if (gwei !== undefined) await s.ledger.cost(hash, gwei);
+  if (gwei !== undefined) await s.ledger.cost(hash, gwei, said.state === "done" && said.success);
   return said;
 }
 

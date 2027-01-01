@@ -17,6 +17,8 @@ export type ServerCode =
   | "own_page_only" | "bad_request" | "not_allowed"
   | "recipient_listed" | "own_wallet_listed" | "list_unavailable"
   | "limit_wallet" | "limit_new_wallets" | "limit_source" | "limit_member" | "limit_total" | "network_busy"
+  /** More dollars than one payment may be, than this member may pay in a day, or than all of them may together. */
+  | "over_payment_cap" | "over_member_day" | "over_daily_cap"
   /** BitCorn pays for members: no ticket came with it, or one that has ended, is used up, or is for another wallet. */
   | "members_only" | "ticket_ended"
   /** A ticket came with it, but the wallet to get back into isn't known as that member's. */
