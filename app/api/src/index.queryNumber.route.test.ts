@@ -1,5 +1,5 @@
-// guards: logic
-// catches: a nonsense number in the address answered with a 500 and SQLite's words
+// guards: logic, trust
+// catches: a nonsense number in the address answered with a 500 and SQLite's words; an answer sent without nosniff
 import fs from "fs";
 import http from "http";
 import os from "os";
@@ -83,4 +83,14 @@ describe("a number in the address", () => {
     setRole("member");
     expect(await get("/api/stablecoin/settlements?limit=0")).toMatchObject({ status: 200, body: { next_before_block: 3 } });
   });
+});
+
+it("every kind of answer says nosniff: a list, no such route, a preflight, a refused name", async () => {
+  const header = (path: string, options: http.RequestOptions = {}) => new Promise((resolve, reject) => {
+    http.request(base + path, options, (res) => { res.resume(); resolve([res.statusCode, res.headers["x-content-type-options"]]); }).on("error", reject).end();
+  });
+  expect(await header("/api/network/payments")).toEqual([200, "nosniff"]);
+  expect(await header("/nothing-here")).toEqual([404, "nosniff"]);
+  expect(await header("/api/node", { method: "OPTIONS" })).toEqual([204, "nosniff"]);
+  expect(await header("/api/node", { headers: { Host: "elsewhere.example" } })).toEqual([421, "nosniff"]);
 });

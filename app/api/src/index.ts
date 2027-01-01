@@ -565,6 +565,9 @@ async function gateRequest(
   const method = req.method ?? "";
   const url = req.url ?? "";
 
+  // First, so that the refusals below carry it too.
+  res.setHeader("X-Content-Type-Options", "nosniff");
+
   // PUBLIC NAMES REACH THREE ROUTES. Port 3101 has no caller authentication: the
   // LAN and tailnet are the login. So a request by any other name, whether the
   // treasury's tunnel (security swarm 2026-12-21, membership-02) or a web page
