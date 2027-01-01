@@ -8,7 +8,7 @@ import { contactsByPubkey, findContactByPubkey, type ContactRow } from "./contac
  * SQLite only: the treasury's alerts, polled every 60s, use it, so it never makes
  * a live gossip lookup. On a member's node the last two stores are empty.
  *
- * A contact that sync-peers imported and nobody has edited since isn't a label:
+ * A contact that sync-peers imported and nobody has renamed since isn't a label:
  * its name is what the node announced on that day, so it comes last.
  *
  * classifyNodeLookup is reused for the contact's name because older sync-peers

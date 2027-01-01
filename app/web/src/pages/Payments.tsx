@@ -28,7 +28,7 @@ import { dayWord } from "../components/home/autoBuyView";
 
 type Tab = "request" | "pay";
 
-/** Entered by the owner, or edited since it was imported; an imported name is the one the node
+/** Entered by the owner, or renamed since it was imported; an imported name is the one the node
  *  announced that day. The API tells them apart the same way (utils/peer-name.ts). */
 const isOwnersName = (c: Contact) => c.source === "manual" || c.updated_at > c.created_at;
 
