@@ -1,6 +1,7 @@
 // guards: money
 // catches: dollars typed into one of the treasury's sats boxes becoming that many sats: a swap,
-// a channel, or a limit saved ("$300" was 300 sats, "300000.50" was 30,000,050); or 62.5% saved as 625, or a fee of 0.05% as 5 ppm.
+// a channel, or a limit saved ("$300" was 300 sats, "300000.50" was 30,000,050); or 62.5% saved as 625, or a fee of 0.05% as 5 ppm;
+// or "5.5" in a box that takes whole numbers saved as 55.
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createRoot, type Root } from "react-dom/client";
@@ -162,4 +163,39 @@ it("the fee in percent: 0.06 is saved as 0.06%, and what can't be read holds bac
   await type("Fee Rate", "0.06");
   await press(/^Save Changes/);
   expect(stub.setFeePolicy).toHaveBeenCalledWith(7, 600);
+});
+
+it("the whole numbers: 5.5 is never saved as 55 and holds back every other change; 1,500 is 1500, and an emptied box is 0", async () => {
+  await open("/settings");
+  await press(/^Max Pending Opens/);
+  await type("Max Daily Loss", "50,000");
+  for (const label of ["Max Pending Opens", "Peer Cooldown", "Max Opens Per Day"]) {
+    for (const wrong of ["5.5", "5,5", "-5"]) {
+      await type(label, wrong);
+      expect(box(label).value).toBe(wrong);
+      await press(/^Save Changes/);
+    }
+    await type(label, "12");
+  }
+  expect(stub.setCapitalPolicy).not.toHaveBeenCalled();
+  await type("Peer Cooldown", "1,500");
+  await type("Max Opens Per Day", "");
+  await press(/^Save Changes/);
+  expect(stub.setCapitalPolicy).toHaveBeenCalledWith({
+    ...POLICY, max_daily_loss_sats: 50_000, max_pending_opens: 12, peer_cooldown_minutes: 1_500, max_expansions_per_day: 0,
+  });
+});
+
+it("the fee's fixed amount: 5.5 is never saved as 55 and holds back the rate too; Cancel takes it away", async () => {
+  await open("/settings");
+  await press(/^Base Fee/);
+  await type("Fee Rate", "0.06");
+  await type("Base Fee", "5.5");
+  await press(/^Save Changes/);
+  expect(stub.setFeePolicy).not.toHaveBeenCalled();
+  await press(/^Cancel/);
+  await press(/^Fee Rate/);
+  await type("Fee Rate", "0.06");
+  await press(/^Save Changes/);
+  expect(stub.setFeePolicy).toHaveBeenCalledWith(0, 600);
 });

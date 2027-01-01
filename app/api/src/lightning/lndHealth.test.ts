@@ -37,10 +37,10 @@ import {
 // shape. The numeric 16 -> auth and 7 -> permission branches themselves are
 // pinned by AUTH_PLAIN and PERMISSION_PLAIN below.
 //
-// ⚠ Version limit: this repo does not pin LND (Umbrel owns that container), so
-// the treasury and member-node versions are UNKNOWN. These strings are
-// established for 0.20.0-beta only — not confirmed against production LND.
-// Re-derive with the harness noted in the commit message.
+// ⚠ Version limit: this repo does not pin LND (Umbrel owns that container).
+// Captured again on 0.21.8-beta (Polar regtest, 2027-01-01): every REAL_*
+// string and code is the same there, but for the closed port's number.
+// Re-derive with scripts/lnd-fault-probe.mjs.
 // ════════════════════════════════════════════════════════════════════════════
 
 /** Faithfully reproduce the observed ln-service array shape. */
@@ -243,6 +243,16 @@ describe("classifyLndError — connectivity", () => {
   it("classifies LND still starting up (gRPC 2) as connectivity", () => {
     expect(classifyLndError([503, "UnexpectedGetWalletInfoError", { err: { code: 2, details: "the RPC server is in the process of starting up" } }]))
       .toBe("connectivity");
+  });
+
+  // Catches: an LND on its way down or up reported as one whose answers make no sense.
+  // Captured on 0.21.8-beta during a restart (scripts/lnd-fault-probe.mjs); the same words in 0.20.1's source.
+  it.each([
+    ["UnexpectedGetChannelsError", "channel event store shutting down"],
+    ["GetWalletInfoErr", "waiting to start, RPC services not available"],
+    ["GetWalletInfoErr", "wallet locked, unlock it to enable full RPC access"],
+  ])("classifies a restarting LND (gRPC 2, %s: %s) as connectivity", (reason, details) => {
+    expect(classifyLndError(lnServiceError(reason, 2, "UNKNOWN", details))).toBe("connectivity");
   });
 
   it("classifies the app's own 'missing TLS cert or admin macaroon' as connectivity, NOT auth", () => {
