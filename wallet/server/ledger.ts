@@ -11,7 +11,7 @@
 // once held a ticket of theirs made it. So every wallet also has a little room of its own, which no other wallet can use up.
 //
 // Nor is a place kept for someone who only asked. Coinbase's yes ends after two minutes.
-// Once it has, and the network's record doesn't hold that operation, it can never run,
+// Once it has, by the network's own clock, and the network's record doesn't hold that operation, it can never run,
 // whoever has it: the place is given back. The book does that by itself, on a timer (alarm),
 // whoever asks next or doesn't, and whatever else is in the book. Every place that isn't settled has a time to be looked at.
 import { DurableObject } from "cloudflare:workers";
@@ -23,8 +23,8 @@ import { baseNode, type Chain } from "./upstream.ts";
 export type Source = [string, string, string];
 /** Who it is counted to: the member whose ticket it came with, or, without one, where it came from. */
 export type By = { member: string } | { source: Source };
-/** `nonce` is the wallet's next one, as the chain says, and `block` its newest block. */
-export interface Claim { wallet: string; nonce: number; purpose: Purpose; by: By; gwei: number; block?: string; /** What it pays somebody, in millionths of a dollar. 0: it is no payment. */ pays?: number }
+/** `nonce` is the wallet's next one, as the chain says, and `block` its newest block. `time`: when the chain said so, in seconds by its own clock. Left out, nothing is known to have ended. */
+export interface Claim { wallet: string; nonce: number; purpose: Purpose; by: By; gwei: number; block?: string; time?: number; /** What it pays somebody, in millionths of a dollar. 0: it is no payment. */ pays?: number }
 /** `id`: of this one question to Coinbase about the place, for `agreed` or `release`. */
 export type Claimed = { id: string } | { refused: "limit_wallet" | "limit_new_wallets" | "limit_source" | "limit_member" | "limit_total" | "over_payment_cap" | "over_member_day" | "over_daily_cap" };
 /** An operation we agreed to. `block` and `until` (in seconds) are as in protocol.ts. */
@@ -271,8 +271,10 @@ export class Ledger extends DurableObject {
        ON CONFLICT (wallet, nonce, purpose) DO UPDATE SET at = ?1, gwei = ?5, member = ?6, source0 = ?7, source1 = ?8, source2 = ?9, again = 0, ends = 0 RETURNING id`,
       now, c.wallet, c.nonce, c.purpose, gwei, owner, ...(source && !owner ? source : [null, null, null]),
     ).one();
-    // The nonce is still free, so what we agreed to there before, and has ended, never ran. Unless the book knows that one did: then the Base node is behind, and it stays counted.
-    if (!mine?.ran) this.forgetEnded(id, seconds());
+    // The nonce was still free at `time`, so what we agreed to there before, and had ended by then, never ran. By the network's clock and not by ours alone: Base can stand still, and then
+    // run what ours calls over. But no longer than a day, or one whose clock never goes on would keep it for as long as somebody asks.
+    // Unless the book knows that one did run: then the Base node is behind, and it stays counted.
+    if (!mine?.ran) this.forgetEnded(id, Math.max(Math.min(seconds(), c.time ?? 0) - MARGIN_SECONDS, seconds() - DAY_MS / 1000));
     const question = UNHEARD + crypto.randomUUID();
     sql.exec("INSERT INTO agreed (hash, claim, block, until, pays, member) VALUES (?, ?, ?, ?, ?, ?)", question, id, Number(c.block ?? 0), seconds() + UNHEARD_SECONDS, pays, member);
     this.lookAt(id, 0);
@@ -352,8 +354,9 @@ export class Ledger extends DurableObject {
     this.ctx.storage.sql.exec(`UPDATE claim SET look = COALESCE((SELECT MAX(?2, MAX(until) + ?3) FROM agreed WHERE claim = ?1), 0),
       searched = COALESCE(?4, searched), again = COALESCE(?5, again), ends = COALESCE(?6, ends) WHERE id = ?1`, id, when, MARGIN_SECONDS, found.searched ?? null, found.again ?? null, found.ends ?? null);
   }
-  private forgetEnded(id: number, now: number): void {
-    this.ctx.storage.sql.exec("DELETE FROM agreed WHERE claim = ? AND until <= ?", id, now - MARGIN_SECONDS);
+  /** Forget the yeses on this place that ended by `ended`: none of those can run any more, and none did. */
+  private forgetEnded(id: number, ended: number): void {
+    this.ctx.storage.sql.exec("DELETE FROM agreed WHERE claim = ? AND until <= ?", id, ended);
     this.lookAt(id, 0);
   }
   /** When the timer runs next, as far as this process set it. */
@@ -408,8 +411,8 @@ export class Ledger extends DurableObject {
       // Something ran, and there is a question here whose answer we never heard: it may have been a yes to that. Counted.
       else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE claim = ? AND hash LIKE ?", id, `${UNHEARD}%`)) this.settle(id, s.gwei, null);
       else {
-        // Not ours, or nothing at all. Only what had ended when we looked: a new request may be using the place again.
-        this.forgetEnded(id, now);
+        // Not ours, or nothing at all. Only what the network had seen the end of (whatRan): a new request may be using the place again.
+        this.forgetEnded(id, until);
         this.drop(id);
       }
     }

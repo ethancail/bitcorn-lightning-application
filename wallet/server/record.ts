@@ -23,15 +23,12 @@ export const big = (x: unknown): bigint => { if (!isHex(x)) throw new Unreachabl
 const least = (a: bigint, b: bigint) => (a < b ? a : b);
 
 const nonceOf = (sender: Address) => ({ target: ENTRY_POINT, callData: encodeFunctionData({ abi: entryPointAbi, functionName: "getNonce", args: [sender, 0n] }) });
-/** The number this wallet's next operation takes, in the newest block. */
-export const nextNonce = async (chain: Chain, sender: Address): Promise<bigint> =>
-  big(await chain("eth_call", [{ to: ENTRY_POINT, data: nonceOf(sender).callData }, "latest"]));
 
 /** One block, and the number this wallet's next operation takes, as of that block. */
 interface Look { number: bigint; time: bigint; nonce: bigint }
 const [NETWORK_ID, TIME] = (["getChainId", "getCurrentBlockTimestamp"] as const).map((functionName) => ({ target: MULTICALL, callData: encodeFunctionData({ abi: multicallAbi, functionName }) }));
 /** One call, so that all of it is of one block of one network. A node that doesn't have that block can't answer, and one of another network isn't believed. */
-async function look(chain: Chain, sender: Address, n: bigint | "latest"): Promise<Look> {
+export async function look(chain: Chain, sender: Address, n: bigint | "latest"): Promise<Look> {
   const data = encodeFunctionData({ abi: multicallAbi, functionName: "aggregate", args: [[NETWORK_ID, TIME, nonceOf(sender)]] });
   const said = await chain("eth_call", [{ to: MULTICALL, data }, n === "latest" ? n : numberToHex(n)]);
   if (!isHex(said)) throw new Unreachable("no look");

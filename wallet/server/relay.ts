@@ -8,7 +8,7 @@ import { approvalEnds, COLLECT_SECONDS, describe, mostGas, mostGwei, type Action
 import type { Offer, Sent, ServerCode, Status, Unsponsored, WireOperation } from "../src/protocol.ts";
 import type { Claim, Claimed, Ledger, Source } from "./ledger.ts";
 import { DOLLAR, LIMITS, type Purpose } from "./limits.ts";
-import { big, nextNonce, outcome } from "./record.ts";
+import { big, look, outcome } from "./record.ts";
 import type { Sanctions } from "./sanctions.ts";
 import { rpc, Unreachable, UpstreamError, type Chain } from "./upstream.ts";
 
@@ -171,18 +171,20 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
 
   let op: WireOperation;
   let block: Hex;
+  let time: number;
   try {
     const there = given.initCode === "0x";
-    const [newest, tip, nonce] = await Promise.all([
+    const [newest, tip, wallet] = await Promise.all([
       s.chain("eth_getBlockByNumber", ["latest", false]), s.chain("eth_maxPriorityFeePerGas", []),
-      there ? nextNonce(s.chain, given.sender) : 0n, there && assertGenuine(given.sender, s), action.kind === "finish" && assertUnfinished(given.sender, s),
+      look(s.chain, given.sender, "latest"), there && assertGenuine(given.sender, s), action.kind === "finish" && assertUnfinished(given.sender, s),
     ]);
     // The same allowance viem makes: the bundler refuses less.
     const priority = big(tip) * 2n;
     const max = (big((newest as { baseFeePerGas?: unknown }).baseFeePerGas) * 12n * 2n) / 10n + priority;
     block = toHex(big((newest as { number?: unknown }).number));
+    time = Number(wallet.time);
     op = {
-      ...given, nonce: toHex(nonce), callGasLimit: "0x0", verificationGasLimit: size(given.signature) > 300 ? toHex(PASSKEY_CHECK_GAS) : "0x0", preVerificationGas: "0x0",
+      ...given, nonce: toHex(there ? wallet.nonce : 0n), callGasLimit: "0x0", verificationGasLimit: size(given.signature) > 300 ? toHex(PASSKEY_CHECK_GAS) : "0x0", preVerificationGas: "0x0",
       maxFeePerGas: toHex(max), maxPriorityFeePerGas: toHex(priority), paymasterAndData: "0x",
     };
   } catch (err) {
@@ -204,7 +206,7 @@ export async function prepare(body: unknown, s: Services): Promise<Offer> {
   if (mostGas(op) > BigInt(LIMITS.gasPerOperation)) throw new No(403, "sponsor_refused");
   const gwei = mostGwei(op);
   if (gwei > LIMITS.perOperation) throw new No(503, "network_busy");
-  const place = { wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), gwei, block, pays: Number(pays) };
+  const place = { wallet: op.sender.toLowerCase(), nonce: Number(BigInt(op.nonce)), gwei, block, time, pays: Number(pays) };
   let claimed: Claimed | undefined;
   for (const way of ways) {
     const said: Claimed = await s.ledger.claim({ ...place, ...way });

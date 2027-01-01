@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
+import { concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
 import { CHAIN_ID, ENTRY_POINT, multicallAbi, networkFor, WALLET_CODE, WALLET_CONTRACT } from "../src/config.ts";
@@ -52,6 +52,8 @@ const START = 1_000_000;
 let head = START;
 /** When that first block was made, in seconds. */
 let began = 1_800_000_000;
+/** By how many blocks the server that is asked for the newest one is ahead of the one that looks at a wallet: one address can lead to several. */
+let fresher = 0;
 const ran = new Map<string, { at: number; success: boolean; cost: number; nonce?: number; sender?: Address }>();
 const block = (n: number) => ({ number: toHex(n), timestamp: toHex(began + n - START), baseFeePerGas: toHex(baseFee) });
 const events = ({ topics, fromBlock, toBlock }: { topics: Hex[]; fromBlock: Hex; toBlock: Hex }) => {
@@ -83,7 +85,7 @@ const called = ({ data, from }: { data: Hex; from?: Address }, tag: "latest" | H
 const outside: Parameters<typeof startWorker>[0] = {
     listed: [LISTED],
     chain: async (method, params) => (chainAsked.push(method), {
-      eth_getBlockByNumber: () => block(params[0] === "latest" ? head : Number(params[0])), eth_maxPriorityFeePerGas: () => toHex(1_000_000), eth_chainId: () => "0x14a34",
+      eth_getBlockByNumber: () => block(params[0] === "latest" ? head + fresher : Number(params[0])), eth_maxPriorityFeePerGas: () => toHex(1_000_000), eth_chainId: () => "0x14a34",
       eth_getCode: () => code, eth_getStorageAt: () => pad(contract), eth_call: () => called(params[0], params[1]), eth_getLogs: () => events(params[0]),
     } as Record<string, () => unknown>)[method]?.(),
     sponsor: async (method) => {
@@ -948,6 +950,50 @@ test("the timer gives back the dollars of a payment that never ran or that faile
   assert.deepEqual(await Promise.all(all.map(room)), [true, true, false]);
 });
 const yeses: Record<string, [string, object][]> = {};
+
+const folder = () => mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
+/** A member's whole day, in payments as large as they may be. */
+const DAY: number[] = [...Array(whole).fill(ONE), rest];
+/** Coinbase's yes as it really is, good for two minutes, on a day when it is `ago` seconds earlier. */
+const twoMinutes = (ago = 0) => (method: string) => (method === "pm_getPaymasterData"
+  ? { paymasterAndData: concatHex([PAYMASTER, toHex(Math.floor(Date.now() / 1000) - ago + 120, { size: 6 }), toHex(++next, { size: 32 })]) } : null);
+// catches: payments that can still run, because Base stands still or the server that says a number is free is behind, forgotten as soon as their place is asked for again, so that a
+// member's day goes twice; and the same standstill keeping anybody from sending their money out
+test("a payment stays counted until its yes has ended by the network's clock too, and meanwhile sending out goes on", async (t) => {
+  const keep = folder(), who = newMember(), now = Math.floor(Date.now() / 1000);
+  // No block for 230 seconds.
+  [began, head, fresher] = [now - 1000, START + 770, 230];
+  let at = await start({ keep, ahead: -200_000 });
+  t.after(async () => { [began, head, fresher, say] = [1_800_000_000, START, 0, null]; await at.stop(); rmSync(keep, { recursive: true }); });
+  say = twoMinutes(200);
+  const first = DAY.map(() => walletAddress(starter()));
+  for (const [i, from] of first.entries()) assert.equal(await paid(paying(from, DAY[i]), { who, at }), "paid");
+  await at.stop();
+  at = await start({ keep });
+  say = twoMinutes();
+  for (const from of first) assert.equal(await paid(paying(from, 1), { who, at }), "paid");
+  assert.equal(await paid(paying(walletAddress(starter()), 1), { who, at }), "over_member_day");
+  const everything = operation({ kind: "send", recipient: BOB, amount: BigInt(ALL) * 100n }, first[0]);
+  assert.deepEqual([await paid(everything, { who, at }), await alone(everything, "6.0.113.1", at)], ["paid", "paid"]);
+});
+
+// catches: a Base node whose clock stands still keeping a member's day full for as long as they go on asking, because asking renews the place
+test("a Base node whose clock stands still holds a payment's room for a day, however often its place is asked for", async (t) => {
+  const keep = folder(), who = newMember(), HOUR = 3600, start0 = Math.floor(Date.now() / 1000) - 25 * HOUR;
+  [began, head] = [start0 - 1000, START + 1000];
+  let at = await start({ keep, ahead: -25 * HOUR * 1000 });
+  t.after(async () => { [began, head] = [1_800_000_000, START]; await at.stop(); rmSync(keep, { recursive: true }); });
+  const claim = async (wallet: string, pays: number) => (await ledger(at)).claim({ wallet, nonce: 0, purpose: "move", by: { member: who }, gwei: 1, pays, time: start0 });
+  const wallets = DAY.map(() => walletAddress(starter()).toLowerCase());
+  for (const [i, wallet] of wallets.entries()) await (await ledger(at)).agreed((await claim(wallet, DAY[i])).id, { hash: hash(++next), block: toHex(START), until: start0 + 120 });
+  const askAgain = async (ahead: number) => {
+    await at.stop();
+    at = await start({ keep, ahead });
+    for (const wallet of wallets) assert.ok("id" in await claim(wallet, 1));
+    return (await claim(walletAddress(starter()).toLowerCase(), ONE)).refused ?? "yes";
+  };
+  assert.deepEqual([await askAgain(-2 * HOUR * 1000), await askAgain(0)], ["over_member_day", "yes"]);
+});
 
 test("the sponsor's address stays out of the log, even when Coinbase repeats it", async () => {
   say = (m) => { if (m === "pm_getPaymasterStubData") throw new RpcError(-32001, `bad key ${SPONSOR_KEY}`); };
