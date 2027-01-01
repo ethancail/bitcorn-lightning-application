@@ -896,6 +896,9 @@ test("a payment's dollars are counted once, as what ran, for the member who aske
   const ran = await yes(small.id, true);
   assert.equal(await isLeft(0), true);
   await book.cost(ran, 1);
+  assert.equal(await isLeft(0), true); // the network can still drop that block, and run the large one
+  const ended = Math.floor(Date.now() / 1000) + 7200;
+  await book.cost(ran, 1, true, ended);
   assert.equal(await isLeft(rest - 100), true);
   // A Base node that is behind, and doesn't know that yet.
   await book.release((await claim(50, { wallet })).id);
@@ -903,7 +906,7 @@ test("a payment's dollars are counted once, as what ran, for the member who aske
 
   const failed = await yes((await claim(rest - 100)).id);
   assert.equal(await isLeft(0), true);
-  await book.cost(failed, 1, false);
+  await book.cost(failed, 1, false, ended);
   assert.equal(await isLeft(rest - 100), true);
 
   // Somebody else's ticket, for this member's wallet.
@@ -1017,6 +1020,46 @@ test("what the window asks about a payment gives back one that failed, and keeps
     for (const it of all) assert.deepEqual(await askAbout(it, at), { state: "done", success, txHash: `0x${"22".repeat(32)}` });
     assert.equal(await paid(paying(walletAddress(starter()), ONE), { who, at }), success ? "over_member_day" : "paid");
   }
+});
+
+// catches: a payment that isn't counted because another at its number was seen first, in a block that the network then dropped
+test("a payment that runs after the network dropped the block with the other one at its number is counted", async (t) => {
+  const at = await start(), who = newMember(), from = walletAddress(starter());
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); });
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 1000];
+  say = twoMinutes();
+  const [large, small] = [(await ask(paying(from, ONE), { who, at })).body, (await ask(paying(from, 1), { who, at })).body];
+  for (const it of [small, large]) {
+    ran.clear();
+    runs(it);
+    assert.equal((await askAbout(it, at)).state, "done");
+  }
+  for (const amount of DAY.slice(1)) assert.equal(await paid(paying(walletAddress(starter()), amount), { who, at }), "paid");
+  assert.equal(await paid(paying(walletAddress(starter()), 1), { who, at }), "over_member_day");
+});
+
+// catches: a member's day held by a payment whose number they used to send their money out instead; given back while that payment could still run; and money brought in counted as if it were paid
+test("sending out at a payment's number gives its dollars back once its yes has ended, and bringing in counts for nothing", async (t) => {
+  const keep = folder(), who = newMember(), from = walletAddress(starter());
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 800];
+  let at = await start({ keep, ahead: -200_000 });
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); rmSync(keep, { recursive: true }); });
+  const collecting = operation({ kind: "collect", from: BOB, amount: BigInt(ALL), validBefore: BigInt(Math.floor(Date.now() / 1000) + 1000), nonce: toHex(++next, { size: 32 }), signature: `0x${"11".repeat(64)}1b` }, walletAddress(starter()));
+  assert.equal(await paid(collecting, { who, at }), "paid");
+  say = twoMinutes(200);
+  assert.equal(await paid(paying(from, DAY[0]), { who, at }), "paid");
+  say = null; // a yes for the others that lasts all day
+  for (const amount of DAY.slice(1)) assert.equal(await paid(paying(walletAddress(starter()), amount), { who, at }), "paid");
+  const { body: out } = await post("/sponsor/prepare", sending(from), { at });
+  runs(out);
+  assert.equal((await askAbout(out, at)).state, "done");
+  const room = (amount: number) => paid(paying(walletAddress(starter()), amount), { who, at });
+  assert.equal(await room(1), "over_member_day");
+  await at.stop();
+  head += 200;
+  at = await start({ keep });
+  assert.equal((await askAbout(out, at)).state, "done");
+  assert.deepEqual([await room(DAY[0]), await room(1)], ["paid", "over_member_day"]);
 });
 
 test("the sponsor's address stays out of the log, even when Coinbase repeats it", async () => {

@@ -68,8 +68,9 @@ async function ranBetween(chain: Chain, sender: Address, from: bigint, to: bigin
  * What became of one operation. At most 3 calls. It went: said as soon as it is seen. It didn't, "never" or run and failed: only when that is
  * proven (above) and more than half a minute old. Anything else is "waiting". With no end to the sponsor's yes (`until` 0) it can run at any time, so there only
  * another operation with its number proves it. A wallet that isn't made yet has the number 0 like any other that never did anything.
+ * `ended`, with one that ran: nothing else at its number can run any more whose yes ended by then. One that is said to have failed is old enough to stay: then that is all of them.
  */
-export async function outcome({ hash, sender, nonce, block, until }: Sent, chain: Chain): Promise<{ status: Status; gwei?: number }> {
+export async function outcome({ hash, sender, nonce, block, until }: Sent, chain: Chain): Promise<{ status: Status; ran?: { gwei: number; ended: number } }> {
   const waiting = (from: Hex = block) => ({ status: { state: "waiting" as const, block: from } });
   const never = { status: { state: "never" as const } };
   try {
@@ -87,7 +88,7 @@ export async function outcome({ hash, sender, nonce, block, until }: Sent, chain
     if (took) {
       // After its yes has ended nothing the network drops can bring it back. Before that, what took the number has to be old enough.
       if (!it?.success && !over(head) && (await look(chain, sender, took.block)).time + SURE_SECONDS > head.time) return waiting();
-      return it ? { status: { state: "done", success: it.success, txHash: it.txHash }, gwei: it.gwei } : never;
+      return it ? { status: { state: "done", success: it.success, txHash: it.txHash }, ran: { gwei: it.gwei, ended: it.success ? Number(head.time - SURE_SECONDS) : Infinity } } : never;
     }
     if (last === head.number) return waiting();
     if (over(head)) {

@@ -263,8 +263,8 @@ export async function status(body: unknown, s: Services): Promise<Status> {
   if (!isHex(hash) || size(hash) !== 32 || !isAddress(String(sender), { strict: false }) || !small(nonce) || !small(block)
     || !Number.isSafeInteger(until) || (until as number) < 0 || Object.keys(rest).length) throw new No(400, "bad_request");
   if (!(await s.reads.count("looks", 1, s.source.map((x, i) => [x, LIMITS.looks[i]])))) throw new No(429, "limit_source");
-  const { status: said, gwei } = await outcome({ hash, sender: sender as Address, nonce, block, until: until as number }, s.chain);
-  if (gwei !== undefined) await s.ledger.cost(hash, gwei, said.state === "done" && said.success);
+  const { status: said, ran } = await outcome({ hash, sender: sender as Address, nonce, block, until: until as number }, s.chain);
+  if (ran) await s.ledger.cost(hash, ran.gwei, said.state === "done" && said.success, ran.ended);
   return said;
 }
 

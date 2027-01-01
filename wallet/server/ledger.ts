@@ -66,7 +66,7 @@ export class Ledger extends DurableObject {
     // `searched`: the blocks before this one hold nothing. `again`: a look before didn't settle it. `ends`: as in record.ts.
     // agreed: Coinbase's yeses for a place. The same operation can be agreed for two places, as a member's and without a ticket. `until`: when it ends.
     // `sends`: how often it was handed on. `away`: how many of those may have got through. `pays`: as in Claim, and `member`: with whose ticket it was asked. Of all that was agreed to
-    // at one place only one can run, so the place counts as the largest of them, and once something ran as that alone (settle).
+    // at one place only one can run, so the place counts as the largest of them, and once something ran, and the others' yes has ended, as that alone (settle).
     // wallet: every wallet a member's ticket has paid something for, and the first such member. One that a ticket was to make is in it once
     // the network's record shows that our operation made it.
     // ticket: for `wallet`; or, with none, for making one, and then `making` is the one it asked to make. Whether it did is for `wallet` to say. `page`: the first of the
@@ -407,9 +407,9 @@ export class Ledger extends DurableObject {
       else if (s !== "nothing" && "hidden" in s) this.lookAt(id, later, { again: 1, searched: 0, ends: s.hidden });
       // There is more to search. For one looked for again that has time: many at once then take one run of this timer, and not one each.
       else if (s !== "nothing" && "from" in s) this.lookAt(id, now + (again ? RETRY_SECONDS : 1), { searched: s.from });
-      else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", s.hash)) this.cost(s.hash, s.gwei, s.success);
+      else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE hash = ?", s.hash)) this.cost(s.hash, s.gwei, s.success, until);
       // Something ran, and there is a question here whose answer we never heard: it may have been a yes to that. Counted.
-      else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE claim = ? AND hash LIKE ?", id, `${UNHEARD}%`)) this.settle(id, s.gwei, null);
+      else if (s !== "nothing" && this.number("COUNT(*) AS n FROM agreed WHERE claim = ? AND hash LIKE ?", id, `${UNHEARD}%`)) this.settle(id, s.gwei, null, until);
       else {
         // Not ours, or nothing at all. Only what the network had seen the end of (whatRan): a new request may be using the place again.
         this.forgetEnded(id, until);
@@ -421,20 +421,28 @@ export class Ledger extends DurableObject {
 
   /**
    * It ran, and this is what it really cost, by the network's own record. As a member's when it was agreed both ways. If it was to make a wallet, it has. Told again, with
-   * every place at that nonce settled, nothing is written: anybody can ask about it. `worked`: one that ran and failed cost that much all the same, and paid nobody.
+   * every place at that nonce settled, nothing is written: anybody can ask about it. `worked`: one that ran and failed cost that much all the same, and paid nobody. `ended`: as in settle.
    */
-  cost(hash: string, gwei: number, worked = true): void {
+  cost(hash: string, gwei: number, worked = true, ended = 0): void {
     const ran = this.ctx.storage.sql.exec<{ id: number; wallet: string; purpose: Purpose; member: string | null }>(
       "SELECT c.id, c.wallet, c.purpose, c.member FROM claim c JOIN agreed a ON a.claim = c.id WHERE a.hash = ? AND EXISTS (SELECT 1 FROM claim o WHERE o.wallet = c.wallet AND o.nonce = c.nonce AND o.look > 0) ORDER BY c.member IS NULL, c.id", hash).toArray()[0];
     if (!ran) return;
     if (ran.purpose === "create" && ran.member) this.remember(ran.wallet, ran.id, ran.member);
-    this.settle(ran.id, gwei, worked ? hash : "");
+    this.settle(ran.id, gwei, worked ? hash : "", ended);
   }
-  /** What ran at this place's nonce is this place's. Nothing else at that nonce can run any more, so nothing else there pays anybody. `paid`: the one that did, or "": none. null: one whose answer we never heard may have. */
-  private settle(id: number, gwei: number, paid: string | null): void {
-    this.ctx.storage.sql.exec(`UPDATE claim SET look = 0, ran = 1, gwei = iif(id = ?1, MIN(gwei, ?2), 0)
-      WHERE (wallet, nonce) = (SELECT wallet, nonce FROM claim WHERE id = ?1)`, id, gwei);
-    this.ctx.storage.sql.exec(`UPDATE agreed SET pays = 0 WHERE claim IN (SELECT id FROM claim WHERE (wallet, nonce) = (SELECT wallet, nonce FROM claim WHERE id = ?1))
-      AND pays > 0 AND iif(?2 IS NULL, hash NOT LIKE ?3, hash <> ?2)`, id, paid, `${UNHEARD}%`);
+  /**
+   * What ran at this place's nonce is this place's. Nothing else at that nonce can run beside it, so nothing else there pays anybody. `paid`: the one that did, or "": none. null: one whose
+   * answer we never heard may have. But the network can drop the block it ran in, and then another can run in its place: each of them counts until its yes has ended, by `ended`. Where one
+   * still counts, the timer looks at the place once more.
+   */
+  private settle(id: number, gwei: number, paid: string | null, ended: number): void {
+    const sql = this.ctx.storage.sql;
+    const others = "pays > 0 AND iif(?2 IS NULL, hash NOT LIKE ?3, hash <> ?2)";
+    sql.exec(`UPDATE agreed SET pays = 0 WHERE claim IN (SELECT id FROM claim WHERE (wallet, nonce) = (SELECT wallet, nonce FROM claim WHERE id = ?1)) AND ${others} AND until <= ?4`,
+      id, paid, `${UNHEARD}%`, ended);
+    const open = `EXISTS (SELECT 1 FROM agreed a WHERE a.claim = claim.id AND ${others})`;
+    // Only what changes is written.
+    sql.exec(`UPDATE claim SET look = iif(${open}, look, 0), ran = 1, gwei = iif(id = ?1, MIN(gwei, ?4), 0)
+      WHERE (wallet, nonce) = (SELECT wallet, nonce FROM claim WHERE id = ?1) AND (ran = 0 OR (look > 0 AND NOT ${open}))`, id, paid, `${UNHEARD}%`, gwei);
   }
 }
