@@ -495,7 +495,7 @@ computes its own.
 Each scope reports one `kind` — `ok` · `files_absent` · `connectivity` · `unresponsive` · `auth` ·
 `permission` · `malformed` — plus the raw gRPC `code` and `detail`, which are
 preserved rather than discarded so an unrecognised fault stays diagnosable. On LND
-0.20.0-beta every credential fault arrives as gRPC 2 UNKNOWN, so `auth` and
+0.20.0-beta and 0.21.8-beta every credential fault arrives as gRPC 2 UNKNOWN, so `auth` and
 `permission` are separated only by the detail text.
 
 Each probe is bound by a 3s deadline (`lightning/lndProbeRoute.ts`). Without it a

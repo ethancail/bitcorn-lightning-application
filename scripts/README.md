@@ -99,6 +99,34 @@ Needs `bwrap`, `python3`, `gpg`, `gpgv`, and both release tarballs for the pinne
 `gh release download` and digest-checks each tarball against the Dockerfile's
 own pins. Nothing outside the sandbox and that cache is written.
 
+## lnd-fault-probe.mjs — what LND answers to each fault
+
+`app/api/src/lightning/lndHealth.ts` names a fault from the text LND answers with, and this repo
+doesn't pin LND (Umbrel owns that container). Run this against a new LND version before relying on
+those names there. It breaks the connection to one Polar node in each way the classifier names, puts
+each through the app's own probe from source (`runTimeoutBoundLndProbe`), and prints the answer as
+LND gave it, the kind, and the treasury's alert.
+
+```bash
+cd app/api
+npx --no-install tsx ../../scripts/lnd-fault-probe.mjs --network 2              # credentials and a closed port
+npx --no-install tsx ../../scripts/lnd-fault-probe.mjs --network 2 --interrupt  # also pauses and restarts the node
+```
+
+`--node` (default `Farmer1`) is the node asked, `--other` (default `Merchant1`) the one whose
+macaroon and certificate are the wrong ones. Exit codes: **0** every fault named as expected, **1** one
+was not, **2** could not run.
+
+- **Polar regtest only**, under the slot's lock (`docs/dev-setup.md` § The harness lock).
+- It works on copies in a temporary folder that it deletes, and prints no credential. The two macaroons
+  it bakes use the node's existing root key, so nothing is written on the node.
+- **`--interrupt` takes the node away from its peers for some seconds.** On a stale tip they don't come
+  back by themselves: mine one block first (`docs/dev-setup.md` § Stale tip), and compare `getinfo`
+  before and after. The restarted node may also connect to peers it has no channel with: `lncli disconnect` them.
+- **Each start-up answer lasts a fraction of a second**, so one run can miss one. Run it twice.
+- **Not covered:** `malformed`. A sound LND gives no answer that the app can't read, so only the unit
+  tests in `lndHealth.test.ts` cover it.
+
 ## test-hooks.mjs — safety-hook regression tests
 
 Tests the two agent-safety mechanisms so a future edit (or Claude Code update)
