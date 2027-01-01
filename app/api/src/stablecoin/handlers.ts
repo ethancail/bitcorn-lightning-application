@@ -23,6 +23,7 @@ import {
     sendOnrampFailure,
 } from "../api/coinbase-onramp";
 import { getNodeInfo } from "../api/read";
+import { queryNumber } from "../utils/query-number";
 import { readRawBody } from "../utils/request-replay";
 import {
     getContractState,
@@ -614,12 +615,11 @@ export function handleSettlements(req: IncomingMessage, res: ServerResponse): vo
     const url = new URL(req.url ?? "/", "http://" + (req.headers.host ?? "localhost"));
     const limit = Math.min(
         SETTLEMENTS_MAX_PAGE_SIZE,
-        Number(url.searchParams.get("limit") ?? SETTLEMENTS_PAGE_SIZE),
+        Math.max(1, queryNumber(url, "limit", SETTLEMENTS_PAGE_SIZE)),
     );
-    const beforeBlock = url.searchParams.get("before_block");
-    const cursorBlock = beforeBlock ? Number(beforeBlock) : Number.MAX_SAFE_INTEGER;
+    const cursorBlock = queryNumber(url, "before_block", Number.MAX_SAFE_INTEGER);
     // Of the last block before `before_block`, only what is below this one: a page can end inside a block.
-    const cursorLog = Number(url.searchParams.get("before_log_index") ?? Number.MAX_SAFE_INTEGER);
+    const cursorLog = queryNumber(url, "before_log_index", Number.MAX_SAFE_INTEGER);
     const leastIn = url.searchParams.has("without_dust") ? DUST_UNDER_UNITS : 0;
 
     const rows = db

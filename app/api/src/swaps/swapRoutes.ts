@@ -31,6 +31,7 @@ import { isLoopAvailable } from "./loopProvider";
 import { assertNoneRunning } from "./running";
 import { lostPrepayOf, receiptFor } from "./swapReceipt";
 import { validateOnchainAddress } from "../utils/btc-address";
+import { queryNumber } from "../utils/query-number";
 import { getLndChainAddresses, getLndChannels, ownsLndChainAddress } from "../lightning/lnd";
 import { getHubChannelForDisplay } from "../lightning/hubChannel";
 import { persistChannels } from "../lightning/persist-channels";
@@ -436,7 +437,7 @@ export async function handleSwapHistory(req: IncomingMessage, res: Res): Promise
   if (!node) return json(res, 503, { error: "node_info_unavailable" });
 
   const url = new URL(req.url ?? "", "http://localhost");
-  const limit = Number(url.searchParams.get("limit")) || 20;
+  const limit = queryNumber(url, "limit", 20) || 20;
   const type = url.searchParams.get("type");
 
   const treasury = node.node_role === "treasury";
@@ -532,7 +533,7 @@ export async function handleAdminSwapList(req: IncomingMessage, res: Res): Promi
   assertTreasury(node?.node_role);
 
   const url = new URL(req.url ?? "", "http://localhost");
-  const limit = Number(url.searchParams.get("limit")) || 50;
+  const limit = queryNumber(url, "limit", 50) || 50;
   const swaps = listSwapRequests({ limit });
   json(res, 200, { swaps: swaps.map(withAge) });
 }
