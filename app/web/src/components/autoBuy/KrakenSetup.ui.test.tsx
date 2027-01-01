@@ -259,9 +259,10 @@ describe("the enable gate follows the active provider", () => {
     expect(canEnableAutoBuy(status({ provider: "coinbase", kraken: matched }))).toBe(false);
   });
 
-  it("W7b both still need the whitelist and fewer than 3 failures", () => {
+  it("W7b Kraken still needs the whitelist; on both exchanges three failures in a row don't keep Auto-Buy from being turned on again", () => {
     const matched = { connected_at: 1, last_verified_at: null, address_matched: true };
     expect(canEnableAutoBuy(status({ provider: "kraken", kraken: matched, whitelisted: false }))).toBe(false);
-    expect(canEnableAutoBuy(status({ provider: "kraken", kraken: matched, failures: 3 }))).toBe(false);
+    expect(canEnableAutoBuy(status({ provider: "kraken", kraken: matched, failures: 3 }))).toBe(true);
+    expect(canEnableAutoBuy(status({ provider: "coinbase", coinbase: true, failures: 3 }))).toBe(true);
   });
 });
