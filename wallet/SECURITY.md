@@ -3,7 +3,7 @@
 For any careful reader. It says what the window trusts, every way in, what each attacker could do, what stops them and
 what doesn't. File names are where to look. Written 2026-12-22; corrected eleven times by 2026-12-26, after independent reviews by AI agents.
 They found ten faults in the code, then twenty-three, then three, in the wallet's place in the app, with the membership ticket, nineteen, and in the fixes for those twelve; in the simpler wallet eight more, two of them about money, and in the fixes for those twelve, one about money, and in the fixes for those three, one about money, and in the fix for that one and what came with it, eight, one of them about money, and in the fixes for those eight, three, one of them about money, and then four small ones; and each time sentences here that were wrong.
-**What was changed after the eleventh review, no reviewer has read yet,** the node's hint of a payment like this one and the news of earlier ones (both 2026-12-28) included, nor what was changed on 2026-12-29 after a twelfth looked at the window and a thirteenth at what was changed for that. No outside firm has audited this, and none is planned.
+**What was changed after the eleventh review, no reviewer has read yet,** the node's hint of a payment like this one and the news of earlier ones (both 2026-12-28) included, nor what was changed on 2026-12-29 after a twelfth looked at the window and a thirteenth at what was changed for that, nor the limits in dollars (2027-01-01). No outside firm has audited this, and none is planned.
 
 ## What there is
 
@@ -44,7 +44,7 @@ itself pay, and any operation that could cost more than 0.0004 ETH in all (`fill
 | A form posted to `/`, in the same tab | The same five, from the private page the browser itself names as the one that posted it. The answer can only go back to that site. The server copies what was posted into the page as letters and digits | `conversation.ts`, `server/index.ts` |
 | Someone opening the address directly | The member's own wallet screen. Nothing happens without their passkey, and nothing is read from the address bar | `window.ts` |
 | `POST /rpc` | `eth_chainId`, `eth_getCode`, the newest block (for its time), and `eth_call` for nine named reading functions. One call to the Base node each, and 5,000 an hour from one connection | `server/index.ts` |
-| `POST /sponsor/prepare`, `/send` | Only what `describe()` recognises to the last byte, for a wallet that is genuine both when we agree and just before it is passed on, inside the limits | `server/relay.ts` |
+| `POST /sponsor/prepare`, `/send` | Only what `describe()` recognises to the last byte, for a wallet that is genuine both when we agree and just before it is passed on, inside the limits on what it costs BitCorn and on the dollars it pays | `server/relay.ts` |
 | `POST /sponsor/status` | A question about one operation, answered from the network's own record. At most 3 calls to the Base node each, and 1,000 an hour from one connection | `server/record.ts` |
 | Anything over plain HTTP | Nothing but a redirect to HTTPS | `server/index.ts` |
 | `POST /ticket` | A member's node, with a membership token the treasury signed, that hasn't ended and has full scope. A browser is refused: it puts a page's name on every post. The answer is a ticket | `server/index.ts`, `server/membership.ts` |
@@ -183,7 +183,7 @@ opening of the form and kept nowhere. A bill is the same when the address is, an
 - **Look like an earlier wallet of the member's.** It can link a wallet of its own for a moment, and pay any address from it. The page then tells of that payment, and that another wallet made it. The warning about a new address stays: only the linked wallet's own payments take it away.
 
 ### A stolen phone
-**Unlocked, or its PIN known:** the thief is the member. They can send everything. **Locked:** the passkey asks for the PIN, a face or a
+**Unlocked, or its PIN known:** the thief is the member. They can send everything: the limits in dollars hold payments, and not money sent out. **Locked:** the passkey asks for the PIN, a face or a
 fingerprint each time. The contract itself doesn't insist on that; the window does, twice (it asks for it, and checks the answer says so).
 **What the member does, and the page says it in this order:**
 1. **Take the lost phone out of the Apple or Google account.** A passkey kept in such an account copies itself to every device still in it, a new one too, and is only as safe as that account. It is the first thing on "Set up this device", before anything is made.
@@ -206,6 +206,29 @@ notice for a browser that never opened the wallet, or when the thief used that s
 ### Someone who finds the 12 words
 They have the wallet, for good. The window can't replace the words. **What the member does:** make a new wallet and send everything to it.
 
+### The limits in dollars
+Ethan, 2026-12-30: **$1,000 a payment, $2,500 a member a day, $10,000 a day for everybody together** (`LIMITS.dollars` in `server/limits.ts`). Raising one is a new decision of his. Our server holds to them, and nothing else does: BitCorn's router has limits of its own, far higher.
+
+**What counts** is what leaves the wallet in a payment through BitCorn's router, the fee in it. It is read from the operation that is signed and sent, never from anything said beside it. One operation pays one person once: the router is allowed exactly that amount and takes all of it in the same step, so nothing stays allowed for later. Two payments in one, a larger approval, another of the router's or
+USDC's functions, or a byte we don't know, and the whole operation is refused (`describe`).
+**How:** in the same book as what it costs, before Coinbase is asked, and to the member whose ticket it came with, whichever wallet it is from. At one number of a wallet only one operation can ever run. So however often it is asked for there, the largest still possible counts, and once something ran only that. What never ran comes back about three minutes after it was asked for, and at once when Coinbase says no; what ran and
+failed paid nobody, and comes back when that is known. When Coinbase never answers it takes eleven minutes. When something ran and the record doesn't show what, it stays for the day. A day is 24 hours from when it was last asked for, and the book is on the disk.
+**The window says it before anybody signs:** the size of a payment by itself, a day that is full when it asks for the price.
+
+**Sending money out doesn't count, and has no limit in dollars.** A member can always take all of their money out, one who has reached a limit too. **So these limits don't hold somebody who sends straight to a farmer's address:** the bytes say where money goes and not whose address that is, and our server can't tell a farmer's from the member's own at Coinbase. What holds sending is the number of operations, below. Whether the limits are meant to cover it is Ethan's to say.
+**Nor does money brought in count.** The window only ever asks the member's own MetaMask. But an operation made by hand can bring in what somebody else signed over, and that pays this wallet as well as a payment would. It takes that other person's signature, and a ticket.
+
+**What else they don't stop:**
+- **More memberships.** The $2,500 is for one membership. Four of them fill the whole day.
+- **Holding room without paying.** Asking is enough to hold it, for about three minutes each time, by whoever has a ticket and names a wallet. We expect Coinbase to refuse a payment that the wallet hasn't the USDC for, but that was only tried with our stand-in, which doesn't: count on it taking no money at all. One member can so hold $2,500 for as long as they keep asking, and four of them all $10,000. Then nobody pays through BitCorn, and everybody can still send. We know who they are.
+- **Paying oneself.** A member can use up their own day, or four of them everybody's, for BitCorn's fee.
+- **What goes without our server.** A key of the wallet can pay and send with other software, as much as it likes. And whoever points a wallet at a contract of their own after we agreed, and hands the operation to another bundler, can have it do something else. They could do that without us.
+- **The edge of a day:** what is agreed at the very end can run up to two minutes later, and then the next day's comes.
+- **A yes of Coinbase's without an end** that we can read (none was ever seen) counts for the day it was given, and could run after it.
+- **A Base node that lies, or is more than a minute behind:** when it says that a payment failed, or that the wallet's number is still free, the dollars are given back though they went. And **if the book is ever lost,** what was paid that day is forgotten with it.
+
+**Without our server** a wallet with 12 words can always be emptied (`way-out/`). One with a second device and no words can't: its passkeys work at our address only ("A dishonest or broken Base node, or Coinbase").
+
 ### Someone who wants to spend BitCorn's money
 See `server/limits.ts`. In any 24 hours, whatever anyone does, the most BitCorn agrees to pay is the four totals added up:
 **0.023 ETH, about $34**, plus Coinbase's 7%. (An operation can run up to two minutes after it was agreed. So someone who really spends all of it at the very end of one such day, and again at the start of the next, has both land within 24 hours.) Every operation takes a place at its worst cost before Coinbase is asked to pay for it, in one
@@ -217,7 +240,7 @@ became of an operation is read from the Base node, so asking about it costs Coin
 | One member | |
 |---|---|
 | In an hour | 60 tickets, 300 calls to Coinbase (100 payments) |
-| In a day | 40 payments and sends, 5 recoveries, 3 new wallets with 3 tries each |
+| In a day | 40 payments and sends, the payments $2,500 together, 5 recoveries, 3 new wallets with 3 tries each |
 | Of each pot at one time | a tenth |
 | Ever | 20 wallets that BitCorn remembers as theirs |
 
@@ -266,15 +289,15 @@ We are on the free plan (Ethan, December 2026). Its day, for **all** of the acco
 
 | | Requests | Rows written | Rows read |
 |---|---|---|---|
-| A payment, from opening the window to its end | about 33 (6 are the page's own files) | about 28, and 12 more each time it is asked for anew | 7.5 × N |
+| A payment, from opening the window to its end | about 33 (6 are the page's own files) | about 28, and 12 more each time it is asked for anew | 7.5 × N, and 2 more for each payment among the N (measured 2027-01-01) |
 | A wallet made | about 25 | 27 | 7.5 × N |
 | Something asked for and never sent | about 25 | 25 | 7.5 × N |
 | A look at the wallet | 18 | 0 | 0 |
 | A day on which nobody comes | 4 | 4 (the sanctions list) | under 20 |
 | Places nobody can explain, at the ceiling above | 0 | up to 24,000 | up to 60,000 |
-| **So many payments fit in a day** | **about 3,100** | **about 3,700** | **about 800** |
+| **So many payments fit in a day** | **about 3,100** | **about 3,700** | **about 700** |
 
-Rows read run out first, because every place that is taken reads all the others. 800 a day is about 600 members with 40 payments a month each, 80 with 10 a day, or 20 with their whole 40. **The nodes come before that:** each one with a linked wallet asks the app's own Worker about 500 things a day while nobody looks at the page, and three a minute while somebody does (`app/api/src/base/sync.ts`; until 2026-12-26 it was four a minute, day and night). So if that Worker is on the same account the requests are gone at about 200 such members, whatever they pay, and sooner when many leave the page open.
+Rows read run out first, because every place that is taken reads all the others. 700 a day is about 525 members with 40 payments a month each, 70 with 10 a day, or 17 with their whole 40. The $10,000 for everybody is reached long before, unless a payment is $14 or less. **The nodes come before that:** each one with a linked wallet asks the app's own Worker about 500 things a day while nobody looks at the page, and three a minute while somebody does (`app/api/src/base/sync.ts`; until 2026-12-26 it was four a minute, day and night). So if that Worker is on the same account the requests are gone at about 200 such members, whatever they pay, and sooner when many leave the page open.
 **And no sum holds against a stranger:** every request to our address counts, also for the page itself, so one computer can use up the day in minutes. That is why the main network takes the paid plan ($5 a month): what goes over is paid for, and nothing stops at the end of an allowance.
 
 **What a member sees on such a day.** Requests gone: Cloudflare's own error page (1027) in place of the wallet. Rows gone: objects that aren't running can't start, so the page opens and says "We couldn't reach the network. Nothing was sent.", and there are no tickets. A payment approved just as it runs out is "we don't know yet", also when it never left, until the wallet is opened on the next day. Nothing false is said, and nobody's money is held: it can be moved with the 12 words
@@ -286,16 +309,16 @@ somebody who knows this, and stops each time, gets about six times the limit.
 The **membership token** goes from the treasury to the member's node, and from the node to our own servers, always over HTTPS. The node page never has it: that page is plain HTTP and the node's API has no login, so whatever the page
 could read, any device on the farm's network could. The wallet's page never has it either. Our server reads it for one request and doesn't keep it.
 **A stolen one** would have to come out of the node, the treasury or our servers. For up to 24 hours it reads what BitCorn hosts for that member (prices, valuation, Daybreak, balances and payments on the chain, and their billing record at the
-treasury), opens Coinbase buying pages in BitCorn's name, and gets tickets for any wallet, so 40 payments, 5 recoveries and 3 wallets a day at BitCorn's cost, counted to that member. The wallets it was used for, up to 20, stay that member's after it has ended, each with its own small room without a
+treasury), opens Coinbase buying pages in BitCorn's name, and gets tickets for any wallet, so 40 payments of $2,500 together, 5 recoveries and 3 wallets a day at BitCorn's cost, counted to that member. Whoever has one and some USDC of their own can so use up the member's $2,500, by paying themselves, and the member can't pay through BitCorn until the next day; they can still send. The wallets it was used for, up to 20, stay that member's after it has ended, each with its own small room without a
 ticket. It moves nobody's money.
 
 The **ticket** goes from our server to the node, to its page, and to this window: as a message only this address can receive, or in a posted form. Never in an address, never in a browser's storage. On the farm's own network it travels in plain HTTP.
-**A stolen one** for a linked wallet pays only for that wallet, whose keys the thief doesn't have. They can use up its 10 tries, 30 of the member's 300 calls that hour. One for a new wallet makes **one** wallet at BitCorn's cost, and finishes that same one. It
+**A stolen one** for a linked wallet pays only for that wallet, whose keys the thief doesn't have. They can use up its 10 tries, 30 of the member's 300 calls that hour. Asking for payments from it, they hold up to $1,000 of the member's day for some minutes: at the one place that wallet has, which is the member's own too, so never in the way of paying from that wallet, only from another one of theirs. One for a new wallet makes **one** wallet at BitCorn's cost, and finishes that same one. It
 also pays for getting back into wallets known as that member's, whose keys the thief doesn't have, and for no other wallet. Asking to make a wallet that is there already, or having it agreed to and never sent, makes it nobody's. After an hour the ticket is nothing, but the wallet it made stays counted to the member: "someone who once held a ticket", above, says what that does and doesn't do. It never touches another
 member's room.
 
 **What this doesn't stop: a device on the member's own network** can ask the node for tickets itself. It can use up that member's 60 an hour, and the 3 new wallets a day, for as long as it likes, and so keep that member from paying through BitCorn, or fill their 20 wallets, after which they can't make another one until the operator has taken some off. If it links a wallet of
-its own to the node, BitCorn pays the network fee for that one, within that member's day. No other member notices. Getting back in and sending out still work for the wallets BitCorn already knows, from the wallet's own page: that needs no ticket, and each has room of its own.
+its own to the node, BitCorn pays the network fee for that one, within that member's day, in dollars too: with $2,500 of their own paid to themselves, for the fee, the member's payments are over for the day. No other member notices. Getting back in and sending out still work for the wallets BitCorn already knows, from the wallet's own page: that needs no ticket, and each has room of its own.
 
 **When our own key is missing or wrong** (`SUBSCRIPTION_PUBLIC_KEY`), nobody gets a ticket. The server says so in its log, and answers 503 when it isn't a key at all. A key that is one, but not the treasury's, it can't tell from a forged token: then the log says that too, and the node, which has just had the token from the
 treasury, puts it down to us. Neither tells a member that they aren't one, and the node asks the treasury for a new token at most every 10 minutes because of it, however many ask at once and whether or not it gets one.
@@ -427,6 +450,7 @@ With two passkeys and no words, the member **does** depend on our address stayin
 8. **The address.** No name under `wallet.bitcornlightning.com`, ever (a wildcard DNS record counts as one); a hardware key on the Cloudflare and registrar accounts, a registrar lock, a CAA record for the domain, one person allowed to publish, and something outside Cloudflare that fetches the page every few minutes and raises an alarm when a hash changes.
 9. **A review** of what was changed after the eleventh one, by somebody who didn't make the changes.
 10. **The way out without us** (`way-out/`): tried once on the main network with real cents, starting with no ETH at the words' address (what a real Base node says then is not known yet), and put where members find it when none of our servers is there.
+11. **Ethan's word on the limits in dollars:** whether they cover money sent out as well ("The limits in dollars"). Today they don't.
 
 Built already: a wallet made on the test network isn't taken for one on the main network, where with a second device nobody could ever open it. A browser remembers its wallet for each network apart, so one from the test network doesn't stand in the way there. The same goes for its list of payments, on the disk too, and its notes of who asked for them (`storeName` in `config.ts`): until 2026-12-29 a payment of test money made the first real one to somebody say "Same address as last time". `checks/` follows the switch, the local copy of the network included, so the switched-on build can be tried before it is published. The app keeps the network with a linked wallet, counts one from another network as not linked, and buys nothing on a test network.
 
