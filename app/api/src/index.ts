@@ -4317,8 +4317,11 @@ async function dispatchRequest(
           return;
         }
 
-        sets.push("updated_at = ?");
-        params.push(Date.now());
+        // Later than created_at means the owner chose the name (utils/peer-name.ts), and the page sends it with every edit.
+        if (parsed.name !== undefined && parsed.name.trim() !== target.name.trim()) {
+          sets.push("updated_at = ?");
+          params.push(Date.now());
+        }
         params.push(target.id);
 
         // One row, by id: a case twin is never touched.
