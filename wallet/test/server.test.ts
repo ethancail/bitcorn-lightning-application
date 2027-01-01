@@ -862,7 +862,7 @@ test("payments stop at each of the three limits in dollars, to the last fraction
   assert.deepEqual([await paid(everything, { who, at }), await alone(everything, "6.0.113.1", at)], ["paid", "paid"]);
 });
 
-// catches: a payment counted twice when it is asked for twice, or as more than what ran; a day used up by one that Coinbase refused, or that ran and failed; one forgotten by a restart,
+// catches: a payment counted twice when it is asked for twice, or as more than what ran; the room of a large one freed by Coinbase's no to a small one at the same number; a day used up by one that Coinbase refused, or that ran and failed; one forgotten by a restart,
 // or because the Base node is behind; and whoever asks about another member's wallet using up that member's day
 test("a payment's dollars are counted once, as what ran, for the member who asked, and for 24 hours", async (t) => {
   const keep = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
@@ -885,8 +885,10 @@ test("a payment's dollars are counted once, as what ran, for the member who aske
 
   // The same place asked for with two amounts. Only one of them can run, so the larger counts, until Coinbase refuses that very one.
   const wallet = walletAddress(starter()).toLowerCase();
-  const [large, small] = [await claim(rest, { wallet }), await claim(100, { wallet })];
+  const [large, smallest, small] = [await claim(rest, { wallet }), await claim(50, { wallet }), await claim(100, { wallet })];
   assert.equal(await isLeft(0), true);
+  await book.release(smallest.id);
+  assert.equal(await isLeft(0), true); // each answer settles its own question, in whatever order they come
   await book.release(large.id);
   assert.equal(await isLeft(rest - 100), true);
   // Agreed to after all, and the small one is what ran.
@@ -957,6 +959,11 @@ const DAY: number[] = [...Array(whole).fill(ONE), rest];
 /** Coinbase's yes as it really is, good for two minutes, on a day when it is `ago` seconds earlier. */
 const twoMinutes = (ago = 0) => (method: string) => (method === "pm_getPaymasterData"
   ? { paymasterAndData: concatHex([PAYMASTER, toHex(Math.floor(Date.now() / 1000) - ago + 120, { size: 6 }), toHex(++next, { size: 32 })]) } : null);
+/** What was agreed to ran, in the newest block. */
+const runs = ({ op }: any, success = true) => { nonces.set(op.sender.toLowerCase(), 1); ran.set(hashOf(op), { at: head, success, cost: 1, nonce: 0, sender: op.sender }); };
+/** The window's own question about it. */
+const askAbout = async ({ op, block, until }: any, at: typeof worker) => (await post("/sponsor/status", { hash: hashOf(op), sender: op.sender, nonce: op.nonce, block, until }, { at })).body;
+
 // catches: payments that can still run, because Base stands still or the server that says a number is free is behind, forgotten as soon as their place is asked for again, so that a
 // member's day goes twice; and the same standstill keeping anybody from sending their money out
 test("a payment stays counted until its yes has ended by the network's clock too, and meanwhile sending out goes on", async (t) => {
@@ -993,6 +1000,23 @@ test("a Base node whose clock stands still holds a payment's room for a day, how
     return (await claim(walletAddress(starter()).toLowerCase(), ONE)).refused ?? "yes";
   };
   assert.deepEqual([await askAgain(-2 * HOUR * 1000), await askAgain(0)], ["over_member_day", "yes"]);
+});
+
+// catches: the window's own question, the road by which nearly every payment is settled, giving back the dollars of one that went, so that there is no limit for a day; or keeping those of one that failed
+test("what the window asks about a payment gives back one that failed, and keeps one that went", async (t) => {
+  const at = await start();
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); });
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 1000];
+  say = twoMinutes();
+  for (const success of [true, false]) {
+    const who = newMember();
+    const all: any[] = [];
+    for (const amount of DAY) all.push((await ask(paying(walletAddress(starter()), amount), { who, at })).body);
+    for (const it of all) runs(it, success);
+    head += 200; // its yes is over: nothing but the answer to this question keeps its dollars any more
+    for (const it of all) assert.deepEqual(await askAbout(it, at), { state: "done", success, txHash: `0x${"22".repeat(32)}` });
+    assert.equal(await paid(paying(walletAddress(starter()), ONE), { who, at }), success ? "over_member_day" : "paid");
+  }
 });
 
 test("the sponsor's address stays out of the log, even when Coinbase repeats it", async () => {
