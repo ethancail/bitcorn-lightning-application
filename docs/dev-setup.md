@@ -808,19 +808,28 @@ If the pay button fails, send the amount to the deposit address that panel shows
 
 One payment of the stated price buys **30 days**; other amounts buy pro rata (`app/api/src/subscription/paymentMath.ts`). `open_channel_allowed` stays `true` through the 30-day renewal grace after that ([API.md](API.md), `GET /api/subscription/status`). **Renew** before the grace ends: pay again the same way, mine 6 blocks, and check `open_channel_allowed`. The renewal is a new deposit, so take a DB backup after it, not before. Each gate's sha256 restore then keeps it.
 
-**Parking.** Do this when a run's pre-flight lacks this change, for example the nightly on a main checkout that has not been fast-forwarded. Parking leaves network 1 at the five, so develop's pre-flight passes:
+**Parking.** Do this when a run's pre-flight lacks this change, for example the nightly on a main checkout that has not been fast-forwarded. Parking leaves network 1 at the five, so develop's pre-flight passes. Parking and un-parking copy these saved files into place, all in `~/.polar/networks` (made 2027-01-01):
+
+| State | File | sha256 |
+|---|---|---|
+| Parked | `1/docker-compose.yml.lnd-0.21.8-without-farmer2` | `a203be00320863d7a1617aaac2052dcd58806b26f45c4b2193b5f2268fc95e7c` |
+| Parked | `networks.json.lnd-0.21.8-without-farmer2` | `fda186b061e18bd889581e5dc6cfdb65f47035ab54d7cd70cc104ecc06e478b4` |
+| Un-parked | `1/docker-compose.yml.lnd-0.21.8-with-farmer2` | `9254d6091d10bb03066855cbcfaa45bc7d57c012f925885f4332c65030c14e27` |
+| Un-parked | `networks.json.lnd-0.21.8-with-farmer2` | `f3f80211da5f70d5fb50425b06666abf21caa082a1a39630e89184a9380ef072` |
+
+⚠ Never use the older copies beside them (`.r76`, `.r86`, `.bak-…`): they name LND 0.20, which can't read the nodes' databases since 0.21.8 changed them.
 
 1. Under slot 1's lock:
    - from `~/.polar/networks/1`, run `docker compose rm -sf Farmer2` (its data stays in the volume);
-   - restore `docker-compose.yml` from its pre-extension backup (`cp -p`), and check its sha256 against the one recorded when the backup was taken;
+   - copy the parked `docker-compose.yml` into place (`cp -p`), and check its sha256 against the table;
    - run that checkout's pre-flight: it must exit 0, after at most one `--repair` block.
 2. Release slot 1. Heavy stays held by the same job, so no other slot can acquire in between.
 3. Under the setup lock:
-   - restore `networks.json` from its pre-extension backup, and check its sha256 the same way;
+   - copy the parked `networks.json` into place, and check its sha256 the same way;
    - release setup, then heavy.
 4. Parking keeps Farmer2's volume, `~/.bitcorn-dev/member-c`, the membership row and the External-Peer-1→Farmer1 channel. That channel trips no check in develop's pre-flight.
 
-**Un-parking:** take setup, copy the extension's `networks.json` and compose files back, hand setup over to slot 1, run `docker compose up -d --no-deps --pull never Farmer2`, then run the pre-flight of a checkout that carries this change.
+**Un-parking:** take setup, copy the un-parked `networks.json` and compose file into place the same way, hand setup over to slot 1, run `docker compose up -d --no-deps --pull never Farmer2`, then run the pre-flight of a checkout that carries this change.
 
 ## Optional: Loop Fidelity Layer
 
