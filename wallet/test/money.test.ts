@@ -3,12 +3,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPublicClient, http, type Hex } from "viem";
+import { DOLLAR, LIMITS } from "../server/limits.ts";
 import { settle, submit, type Client, type Prepared, type Server } from "../src/account.ts";
 import { MAINNET_ON, NETWORK, storeName } from "../src/config.ts";
 import { Failure } from "../src/failure.ts";
 import * as money from "../src/money.ts";
 import {
-  afterSending, approve, asFarAsKnown, assertNewRef, cents, doubled, figures, findSent, hasNoCapitals, isAllCapitals, knowsAll, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, putBack, readQuote, recall, RECENT_MS, stillKnown, takeBack, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
+  afterSending, approve, asFarAsKnown, assertNewRef, assertPossible, cents, doubled, figures, findSent, hasNoCapitals, isAllCapitals, knowsAll, noteArrived, noteDoubt, noteEnd, noteTold, noUpTo, openElsewhere, parseAmount, parseRecipient, putBack, readQuote, recall, RECENT_MS, stillKnown, takeBack, unsettled, writeDown, type MoneyAction, type Quote, type SentRecord,
 } from "../src/money.ts";
 import { build, describe, type Action } from "../src/policy.ts";
 import type { Sent, Status } from "../src/protocol.ts";
@@ -40,6 +41,18 @@ test("in cents, what they get and the fee make up what leaves, over many amounts
     assert.ok(leaves === amount && gets + costs === leaves && costs >= fee && gets <= amount - fee && costs - fee < 10_000n, `${c} ${bps}`);
   }
   assert.deepEqual([cents(9_999n), cents(12_345_678n), cents(12_345_678n, true)], ["0.00", "12.34", "12.35"]);
+});
+
+// catches: a member asked to approve a payment that our server will turn down for its size; and the same limit put in the way of moving their own money out
+test("a payment larger than one may be is named before anybody is asked anything; money moved out has no such limit", async () => {
+  const most = BigInt(LIMITS.dollars.aPayment * DOLLAR);
+  const asked: string[] = [];
+  const client = { readContract: async ({ functionName }: { functionName: string }) => { asked.push(functionName); return functionName === "paused" ? false : functionName === "currentWindowVolume" ? 0n : most * 1000n; } } as unknown as Client;
+  const check = (kind: "pay" | "send", amount: bigint) => assertPossible(client, "0x1111111111111111111111111111111111111111", { kind, recipient: BOB, amount, tradeRef: "0x01" } as MoneyAction);
+  await assert.rejects(check("pay", most + 1n), { code: "over_payment_cap" });
+  assert.deepEqual(asked, []);
+  await check("pay", most);
+  await check("send", most * 1000n);
 });
 
 const SENT: Sent = { hash: "0x01", sender: BOB, nonce: "0x5", block: "0x1", until: 0 };

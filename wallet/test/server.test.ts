@@ -6,13 +6,13 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
+import { concatHex, decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, toFunctionSelector, toHex, type Address, type Hex } from "viem";
 import { getUserOperationHash } from "viem/account-abstraction";
 import { privateKeyToAddress } from "viem/accounts";
 import { CHAIN_ID, ENTRY_POINT, multicallAbi, networkFor, WALLET_CODE, WALLET_CONTRACT } from "../src/config.ts";
 import { build, walletAddress, type Action } from "../src/policy.ts";
 import { decode, encode, fromTab, VERSION } from "../src/conversation.ts";
-import { LIMITS } from "../server/limits.ts";
+import { DOLLAR, LIMITS } from "../server/limits.ts";
 import { readSdnFile, screen, MAX_AGE_MS } from "../server/sanctions-list.ts";
 import { isSponsorFor } from "../server/upstream.ts";
 import { askTicket, treasury } from "../local/member.ts";
@@ -52,6 +52,8 @@ const START = 1_000_000;
 let head = START;
 /** When that first block was made, in seconds. */
 let began = 1_800_000_000;
+/** By how many blocks the server that is asked for the newest one is ahead of the one that looks at a wallet: one address can lead to several. */
+let fresher = 0;
 const ran = new Map<string, { at: number; success: boolean; cost: number; nonce?: number; sender?: Address }>();
 const block = (n: number) => ({ number: toHex(n), timestamp: toHex(began + n - START), baseFeePerGas: toHex(baseFee) });
 const events = ({ topics, fromBlock, toBlock }: { topics: Hex[]; fromBlock: Hex; toBlock: Hex }) => {
@@ -83,7 +85,7 @@ const called = ({ data, from }: { data: Hex; from?: Address }, tag: "latest" | H
 const outside: Parameters<typeof startWorker>[0] = {
     listed: [LISTED],
     chain: async (method, params) => (chainAsked.push(method), {
-      eth_getBlockByNumber: () => block(params[0] === "latest" ? head : Number(params[0])), eth_maxPriorityFeePerGas: () => toHex(1_000_000), eth_chainId: () => "0x14a34",
+      eth_getBlockByNumber: () => block(params[0] === "latest" ? head + fresher : Number(params[0])), eth_maxPriorityFeePerGas: () => toHex(1_000_000), eth_chainId: () => "0x14a34",
       eth_getCode: () => code, eth_getStorageAt: () => pad(contract), eth_call: () => called(params[0], params[1]), eth_getLogs: () => events(params[0]),
     } as Record<string, () => unknown>)[method]?.(),
     sponsor: async (method) => {
@@ -99,6 +101,11 @@ const treasurer = treasury();
 const start = (extra: Parameters<typeof startWorker>[1] = {}) => startWorker(outside, { bindings: { SUBSCRIPTION_PUBLIC_KEY: treasurer.publicKey }, ...extra });
 before(async () => { worker = await start(); });
 after(() => worker.stop());
+
+/** The three limits in dollars, as USDC counts them. `rest`: what a member has left of a day after as many payments of the largest kind as leave something. */
+const [ONE, MEMBERS, ALL] = [LIMITS.dollars.aPayment, LIMITS.dollars.aMemberADay, LIMITS.dollars.aDayInAll].map((d) => d * DOLLAR);
+const whole = Math.ceil(MEMBERS / ONE) - 1;
+const rest = MEMBERS - whole * ONE;
 
 let next = 0;
 /** A different wallet every time. */
@@ -561,12 +568,20 @@ test("the timer looks at every place: one agreed both ways, and one Coinbase nev
   let book = await ledger(at);
   const [both, silent, ranThere] = Array.from({ length: 3 }, () => walletAddress(starter()));
   const from = { source: ["a", "b", "c"] };
-  const place = (wallet: Address, purpose: string, by: object) => book.claim({ wallet: wallet.toLowerCase(), nonce: 0, purpose, by, gwei: 1000, block: toHex(START + 700) });
+  const place = (wallet: Address, purpose: string, by: object, pays = 0) => book.claim({ wallet: wallet.toLowerCase(), nonce: 0, purpose, by, gwei: 1000, block: toHex(START + 700), pays });
   const same = toHex(++next, { size: 32 });
   for (const [purpose, by] of [["move", { member: newMember() }], ["out", from]] as const) await book.agreed((await place(both, purpose, by)).id, { hash: same, block: toHex(START + 700), until: now - 1100 });
   for (const w of [silent, ranThere]) await place(w, "out", from); // and no answer
   nonces.set(ranThere.toLowerCase(), 1);
   ran.set(toHex(++next, { size: 32 }), { at: START + 750, success: true, cost: 600e9, nonce: 0, sender: ranThere });
+  // A member's whole day in dollars, and no answer about any of it. Something ran at each of those places.
+  const payer = { member: newMember() };
+  for (let used = 0; used < MEMBERS; used += ONE) {
+    const wallet = walletAddress(starter());
+    nonces.set(wallet.toLowerCase(), 1);
+    ran.set(toHex(++next, { size: 32 }), { at: START + 750, success: true, cost: 1, nonce: 0, sender: wallet });
+    assert.ok("id" in await place(wallet, "move", payer, Math.min(ONE, MEMBERS - used)));
+  }
   await at.stop();
   at = await start({ keep });
   book = await ledger(at);
@@ -579,6 +594,7 @@ test("the timer looks at every place: one agreed both ways, and one Coinbase nev
   const share = LIMITS.total.out * LIMITS.withoutTicket.perSource[0].share;
   const fits = async (gwei: number) => { const r = await book.claim({ wallet: "0xaa", nonce: 0, purpose: "out", by: from, gwei }); if ("id" in r) await book.release(r.id); return "id" in r; };
   assert.deepEqual([await fits(share - 600), await fits(share - 599)], [true, false]); // only what ran, at what it cost
+  assert.equal((await place(walletAddress(starter()), "move", payer, 1)).refused, "over_member_day");
 });
 
 // catches: one member moving their wallet's number by hand and so keeping us asking the Base node all day; places nobody can explain holding up the others; and one that the
@@ -817,6 +833,249 @@ test("a clear no from Coinbase gives the place back; silence doesn't", async (t)
   for (let i = 0; i < tries - 1; i++) assert.equal(await paid(making(), { who, at }), "sponsor_down");
   say = null;
   assert.equal(await paid(making(), { who, at }), "limit_new_wallets");
+});
+
+const paying = (from: Address, amount: number | bigint) => operation({ kind: "pay", recipient: BOB, amount: BigInt(amount), tradeRef: toHex(++next, { size: 32 }) }, from);
+
+// catches: BitCorn passing on a payment larger than one may be, or more in a day than a member or all of them together may pay, several asked at the same moment included; and any
+// of that standing between a member and their own money
+test("payments stop at each of the three limits in dollars, to the last fraction of a cent, and sending out at none", async (t) => {
+  const at = await start();
+  t.after(() => at.stop());
+  const wallet = () => walletAddress(starter());
+  const who = newMember();
+  [asked, chainAsked] = [[], []];
+  for (const amount of [ONE + 1, 2n ** 256n - 1n]) assert.equal(await paid(paying(wallet(), amount), { who, at }), "over_payment_cap");
+  assert.deepEqual([asked, chainAsked], [[], []]);
+  const together = await Promise.all(Array.from({ length: whole + 3 }, () => paid(paying(wallet(), ONE), { who, at })));
+  const most = Math.floor(MEMBERS / ONE);
+  assert.deepEqual(together.sort(), [...Array(whole + 3 - most).fill("over_member_day"), ...Array(most).fill("paid")]);
+  const last = wallet();
+  assert.equal(await paid(paying(last, MEMBERS - most * ONE || 1), { who, at }), MEMBERS % ONE ? "paid" : "over_member_day");
+  assert.equal(await paid(paying(wallet(), 1), { who, at }), "over_member_day");
+  // Everybody else, up to the last of it.
+  let left = ALL - MEMBERS;
+  for (; left > 0; left -= Math.min(left, ONE)) assert.equal(await paid(paying(wallet(), Math.min(left, ONE)), { at }), "paid");
+  assert.equal(await paid(paying(wallet(), 1), { at }), "over_daily_cap");
+  // All of their money, with a ticket and without one.
+  const everything = operation({ kind: "send", recipient: BOB, amount: BigInt(ALL) * 100n }, last);
+  assert.deepEqual([await paid(everything, { who, at }), await alone(everything, "6.0.113.1", at)], ["paid", "paid"]);
+});
+
+// catches: a payment counted twice when it is asked for twice, or as more than what ran; the room of a large one freed by Coinbase's no to a small one at the same number; a day used up by one that Coinbase refused, or that ran and failed; one forgotten by a restart,
+// or because the Base node is behind; and whoever asks about another member's wallet using up that member's day
+test("a payment's dollars are counted once, as what ran, for the member who asked, and for 24 hours", async (t) => {
+  const keep = mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
+  let at = await start({ keep });
+  t.after(async () => { await at.stop(); rmSync(keep, { recursive: true }); });
+  let book = await ledger(at);
+  const who = newMember();
+  const claim = (pays: number, { wallet = walletAddress(starter()).toLowerCase(), by = who, nonce = 0 } = {}) => book.claim({ wallet, nonce, purpose: "move", by: { member: by }, gwei: 1, pays });
+  const yes = async (question: string, ended = false) => { const hash = toHex(++next, { size: 32 }); await book.agreed(question, { hash, block: "0x1", until: Math.floor(Date.now() / 1000) + (ended ? -3600 : 3600) }); return hash; };
+  /** Is exactly this much left of the member's day? */
+  const isLeft = async (pays: number, by = who) => {
+    const more = await claim(pays + 1, { by });
+    if (!pays) return "refused" in more;
+    const it = await claim(pays, { by });
+    if ("id" in it) await book.release(it.id);
+    return "refused" in more && "id" in it;
+  };
+  for (let i = 0; i < whole; i++) await yes((await claim(ONE)).id);
+  assert.equal(await isLeft(rest), true);
+
+  // The same place asked for with two amounts. Only one of them can run, so the larger counts, until Coinbase refuses that very one.
+  const wallet = walletAddress(starter()).toLowerCase();
+  const [large, smallest, small] = [await claim(rest, { wallet }), await claim(50, { wallet }), await claim(100, { wallet })];
+  assert.equal(await isLeft(0), true);
+  await book.release(smallest.id);
+  assert.equal(await isLeft(0), true); // each answer settles its own question, in whatever order they come
+  await book.release(large.id);
+  assert.equal(await isLeft(rest - 100), true);
+  // Agreed to after all, and the small one is what ran.
+  await yes((await claim(rest, { wallet })).id);
+  const ran = await yes(small.id, true);
+  assert.equal(await isLeft(0), true);
+  await book.cost(ran, 1);
+  assert.equal(await isLeft(0), true); // the network can still drop that block, and run the large one
+  const ended = Math.floor(Date.now() / 1000) + 7200;
+  await book.cost(ran, 1, true, ended);
+  assert.equal(await isLeft(rest - 100), true);
+  // A Base node that is behind, and doesn't know that yet.
+  await book.release((await claim(50, { wallet })).id);
+  assert.equal(await isLeft(rest - 100), true);
+
+  const failed = await yes((await claim(rest - 100)).id);
+  assert.equal(await isLeft(0), true);
+  await book.cost(failed, 1, false, ended);
+  assert.equal(await isLeft(rest - 100), true);
+
+  // Somebody else's ticket, for this member's wallet.
+  const [other, mine] = [newMember(), walletAddress(starter()).toLowerCase()];
+  for (let i = 0; i < whole; i++) await yes((await claim(ONE, { by: other })).id);
+  await yes((await claim(rest, { by: other, wallet: mine })).id);
+  assert.deepEqual([await isLeft(0, other), await isLeft(rest - 100)], [true, true]);
+  await yes((await claim(rest - 150, { wallet: mine })).id);
+  assert.equal(await isLeft(50), true);
+  await yes((await claim(50)).id);
+  assert.equal(await isLeft(0), true);
+
+  await at.stop();
+  at = await start({ keep });
+  book = await ledger(at);
+  assert.equal(await isLeft(0), true);
+  await at.stop();
+  at = await start({ keep, ahead: 24 * 60 * 60_000 + 60_000 });
+  book = await ledger(at);
+  for (let i = 0; i < whole; i++) assert.ok("id" in await claim(ONE));
+});
+
+// catches: dollars held all day for a payment nobody approved, or that failed; and given back for one that went, with nobody asking about any of them
+test("the timer gives back the dollars of a payment that never ran or that failed, and keeps those of one that went", async (t) => {
+  const at = await start();
+  const now = Math.floor(Date.now() / 1000);
+  [began, head] = [now - 1000, START + 1000];
+  t.after(async () => { ran.clear(); [began, head] = [1_800_000_000, START]; await at.stop(); });
+  const book = await ledger(at);
+  const room = async (by: string) => { const r = await book.claim({ wallet: walletAddress(starter()).toLowerCase(), nonce: 0, purpose: "move", by: { member: by }, gwei: 1, pays: ONE }); if ("id" in r) await book.release(r.id); return "id" in r; };
+  const all: string[] = [];
+  for (const success of [null, false, true]) {
+    const by = newMember();
+    all.push(by);
+    for (let used = 0; used < MEMBERS; used += ONE) {
+      const [wallet, hash] = [walletAddress(starter()).toLowerCase() as Address, toHex(++next, { size: 32 })];
+      if (success !== null) { nonces.set(wallet, 1); ran.set(hash, { at: START + 850, success, cost: 1, nonce: 0, sender: wallet }); }
+      const { id } = await book.claim({ wallet, nonce: 0, purpose: "move", by: { member: by }, gwei: 1, pays: Math.min(ONE, MEMBERS - used), block: toHex(START + 800) });
+      // All of it asked for before the first yes, or the timer could give one back meanwhile.
+      (yeses[by] ??= []).push([id, { hash, block: toHex(START + 800), until: now - 61 }]);
+    }
+    assert.equal(await room(by), false);
+  }
+  for (const by of all) for (const [id, yes] of yeses[by]) await book.agreed(id, yes);
+  for (let i = 0; i < 32 && !(await room(all[0]) && await room(all[1])); i++) await new Promise((r) => setTimeout(r, 250));
+  assert.deepEqual(await Promise.all(all.map(room)), [true, true, false]);
+});
+const yeses: Record<string, [string, object][]> = {};
+
+const folder = () => mkdtempSync(path.join(process.env.CLAUDE_JOB_DIR ? `${process.env.CLAUDE_JOB_DIR}/tmp` : tmpdir(), "book-"));
+/** A member's whole day, in payments as large as they may be. */
+const DAY: number[] = [...Array(whole).fill(ONE), rest];
+/** Coinbase's yes as it really is, good for two minutes, on a day when it is `ago` seconds earlier. */
+const twoMinutes = (ago = 0) => (method: string) => (method === "pm_getPaymasterData"
+  ? { paymasterAndData: concatHex([PAYMASTER, toHex(Math.floor(Date.now() / 1000) - ago + 120, { size: 6 }), toHex(++next, { size: 32 })]) } : null);
+/** What was agreed to ran, in the newest block. */
+const runs = ({ op }: any, success = true) => { nonces.set(op.sender.toLowerCase(), 1); ran.set(hashOf(op), { at: head, success, cost: 1, nonce: 0, sender: op.sender }); };
+/** The window's own question about it. */
+const askAbout = async ({ op, block, until }: any, at: typeof worker) => (await post("/sponsor/status", { hash: hashOf(op), sender: op.sender, nonce: op.nonce, block, until }, { at })).body;
+
+// catches: payments that can still run, because Base stands still or the server that says a number is free is behind, forgotten as soon as their place is asked for again, so that a
+// member's day goes twice; and the same standstill keeping anybody from sending their money out
+test("a payment stays counted until its yes has ended by the network's clock too, and meanwhile sending out goes on", async (t) => {
+  const keep = folder(), who = newMember(), now = Math.floor(Date.now() / 1000);
+  // No block for 230 seconds.
+  [began, head, fresher] = [now - 1000, START + 770, 230];
+  let at = await start({ keep, ahead: -200_000 });
+  t.after(async () => { [began, head, fresher, say] = [1_800_000_000, START, 0, null]; await at.stop(); rmSync(keep, { recursive: true }); });
+  say = twoMinutes(200);
+  const first = DAY.map(() => walletAddress(starter()));
+  for (const [i, from] of first.entries()) assert.equal(await paid(paying(from, DAY[i]), { who, at }), "paid");
+  await at.stop();
+  at = await start({ keep });
+  say = twoMinutes();
+  for (const from of first) assert.equal(await paid(paying(from, 1), { who, at }), "paid");
+  assert.equal(await paid(paying(walletAddress(starter()), 1), { who, at }), "over_member_day");
+  const everything = operation({ kind: "send", recipient: BOB, amount: BigInt(ALL) * 100n }, first[0]);
+  assert.deepEqual([await paid(everything, { who, at }), await alone(everything, "6.0.113.1", at)], ["paid", "paid"]);
+});
+
+// catches: a Base node whose clock stands still keeping a member's day full for as long as they go on asking, because asking renews the place
+test("a Base node whose clock stands still holds a payment's room for a day, however often its place is asked for", async (t) => {
+  const keep = folder(), who = newMember(), HOUR = 3600, start0 = Math.floor(Date.now() / 1000) - 25 * HOUR;
+  [began, head] = [start0 - 1000, START + 1000];
+  let at = await start({ keep, ahead: -25 * HOUR * 1000 });
+  t.after(async () => { [began, head] = [1_800_000_000, START]; await at.stop(); rmSync(keep, { recursive: true }); });
+  const claim = async (wallet: string, pays: number) => (await ledger(at)).claim({ wallet, nonce: 0, purpose: "move", by: { member: who }, gwei: 1, pays, time: start0 });
+  const wallets = DAY.map(() => walletAddress(starter()).toLowerCase());
+  for (const [i, wallet] of wallets.entries()) await (await ledger(at)).agreed((await claim(wallet, DAY[i])).id, { hash: hash(++next), block: toHex(START), until: start0 + 120 });
+  const askAgain = async (ahead: number) => {
+    await at.stop();
+    at = await start({ keep, ahead });
+    for (const wallet of wallets) assert.ok("id" in await claim(wallet, 1));
+    return (await claim(walletAddress(starter()).toLowerCase(), ONE)).refused ?? "yes";
+  };
+  assert.deepEqual([await askAgain(-2 * HOUR * 1000), await askAgain(0)], ["over_member_day", "yes"]);
+});
+
+// catches: the window's own question, the road by which nearly every payment is settled, giving back the dollars of one that went, so that there is no limit for a day; or keeping those of one that failed
+test("what the window asks about a payment gives back one that failed, and keeps one that went", async (t) => {
+  const at = await start();
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); });
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 1000];
+  say = twoMinutes();
+  for (const success of [true, false]) {
+    const who = newMember();
+    const all: any[] = [];
+    for (const amount of DAY) all.push((await ask(paying(walletAddress(starter()), amount), { who, at })).body);
+    for (const it of all) runs(it, success);
+    head += 200; // its yes is over: nothing but the answer to this question keeps its dollars any more
+    for (const it of all) assert.deepEqual(await askAbout(it, at), { state: "done", success, txHash: `0x${"22".repeat(32)}` });
+    assert.equal(await paid(paying(walletAddress(starter()), ONE), { who, at }), success ? "over_member_day" : "paid");
+  }
+});
+
+// catches: a payment that isn't counted because another at its number was seen first, in a block that the network then dropped
+test("a payment that runs after the network dropped the block with the other one at its number is counted", async (t) => {
+  const at = await start(), who = newMember(), from = walletAddress(starter());
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); });
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 1000];
+  say = twoMinutes();
+  const [large, small] = [(await ask(paying(from, ONE), { who, at })).body, (await ask(paying(from, 1), { who, at })).body];
+  for (const it of [small, large]) {
+    ran.clear();
+    runs(it);
+    assert.equal((await askAbout(it, at)).state, "done");
+  }
+  for (const amount of DAY.slice(1)) assert.equal(await paid(paying(walletAddress(starter()), amount), { who, at }), "paid");
+  assert.equal(await paid(paying(walletAddress(starter()), 1), { who, at }), "over_member_day");
+});
+
+// catches: room made in a member's day by asking about a payment that failed with an end of one's own making, while another at its number can still run if the network drops that block
+test("asked with a made-up end about a payment that has just failed, the others at its number go on counting", async (t) => {
+  const at = await start(), who = newMember(), from = walletAddress(starter());
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); });
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 1000];
+  say = twoMinutes();
+  const [large, small] = [(await ask(paying(from, ONE), { who, at })).body, (await ask(paying(from, 1), { who, at })).body];
+  runs(small, false);
+  assert.equal((await askAbout({ ...small, until: 1 }, at)).state, "waiting");
+  ran.clear();
+  runs(large);
+  assert.equal((await askAbout(large, at)).state, "done");
+  for (const amount of DAY.slice(1)) assert.equal(await paid(paying(walletAddress(starter()), amount), { who, at }), "paid");
+  assert.equal(await paid(paying(walletAddress(starter()), 1), { who, at }), "over_member_day");
+});
+
+// catches: a member's day held by a payment whose number they used to send their money out instead; given back while that payment could still run; and money brought in counted as if it were paid
+test("sending out at a payment's number gives its dollars back once its yes has ended, and bringing in counts for nothing", async (t) => {
+  const keep = folder(), who = newMember(), from = walletAddress(starter());
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 800];
+  let at = await start({ keep, ahead: -200_000 });
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); rmSync(keep, { recursive: true }); });
+  const collecting = operation({ kind: "collect", from: BOB, amount: BigInt(ALL), validBefore: BigInt(Math.floor(Date.now() / 1000) + 1000), nonce: toHex(++next, { size: 32 }), signature: `0x${"11".repeat(64)}1b` }, walletAddress(starter()));
+  assert.equal(await paid(collecting, { who, at }), "paid");
+  say = twoMinutes(200);
+  assert.equal(await paid(paying(from, DAY[0]), { who, at }), "paid");
+  say = null; // a yes for the others that lasts all day
+  for (const amount of DAY.slice(1)) assert.equal(await paid(paying(walletAddress(starter()), amount), { who, at }), "paid");
+  const { body: out } = await post("/sponsor/prepare", sending(from), { at });
+  runs(out);
+  assert.equal((await askAbout(out, at)).state, "done");
+  const room = (amount: number) => paid(paying(walletAddress(starter()), amount), { who, at });
+  assert.equal(await room(1), "over_member_day");
+  await at.stop();
+  head += 200;
+  at = await start({ keep });
+  assert.equal((await askAbout(out, at)).state, "done");
+  assert.deepEqual([await room(DAY[0]), await room(1)], ["paid", "over_member_day"]);
 });
 
 test("the sponsor's address stays out of the log, even when Coinbase repeats it", async () => {

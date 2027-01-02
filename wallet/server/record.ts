@@ -23,15 +23,12 @@ export const big = (x: unknown): bigint => { if (!isHex(x)) throw new Unreachabl
 const least = (a: bigint, b: bigint) => (a < b ? a : b);
 
 const nonceOf = (sender: Address) => ({ target: ENTRY_POINT, callData: encodeFunctionData({ abi: entryPointAbi, functionName: "getNonce", args: [sender, 0n] }) });
-/** The number this wallet's next operation takes, in the newest block. */
-export const nextNonce = async (chain: Chain, sender: Address): Promise<bigint> =>
-  big(await chain("eth_call", [{ to: ENTRY_POINT, data: nonceOf(sender).callData }, "latest"]));
 
 /** One block, and the number this wallet's next operation takes, as of that block. */
 interface Look { number: bigint; time: bigint; nonce: bigint }
 const [NETWORK_ID, TIME] = (["getChainId", "getCurrentBlockTimestamp"] as const).map((functionName) => ({ target: MULTICALL, callData: encodeFunctionData({ abi: multicallAbi, functionName }) }));
 /** One call, so that all of it is of one block of one network. A node that doesn't have that block can't answer, and one of another network isn't believed. */
-async function look(chain: Chain, sender: Address, n: bigint | "latest"): Promise<Look> {
+export async function look(chain: Chain, sender: Address, n: bigint | "latest"): Promise<Look> {
   const data = encodeFunctionData({ abi: multicallAbi, functionName: "aggregate", args: [[NETWORK_ID, TIME, nonceOf(sender)]] });
   const said = await chain("eth_call", [{ to: MULTICALL, data }, n === "latest" ? n : numberToHex(n)]);
   if (!isHex(said)) throw new Unreachable("no look");
@@ -71,8 +68,9 @@ async function ranBetween(chain: Chain, sender: Address, from: bigint, to: bigin
  * What became of one operation. At most 3 calls. It went: said as soon as it is seen. It didn't, "never" or run and failed: only when that is
  * proven (above) and more than half a minute old. Anything else is "waiting". With no end to the sponsor's yes (`until` 0) it can run at any time, so there only
  * another operation with its number proves it. A wallet that isn't made yet has the number 0 like any other that never did anything.
+ * `ended`, with one that ran: nothing else at its number can run any more whose yes ended by then. One that is said to have failed is old enough to stay: then that is all of them.
  */
-export async function outcome({ hash, sender, nonce, block, until }: Sent, chain: Chain): Promise<{ status: Status; gwei?: number }> {
+export async function outcome({ hash, sender, nonce, block, until }: Sent, chain: Chain): Promise<{ status: Status; ran?: { gwei: number; ended: number } }> {
   const waiting = (from: Hex = block) => ({ status: { state: "waiting" as const, block: from } });
   const never = { status: { state: "never" as const } };
   try {
@@ -88,9 +86,10 @@ export async function outcome({ hash, sender, nonce, block, until }: Sent, chain
     const it = ran.find((r) => r.hash === hash.toLowerCase());
     const took = it ?? ran.find((r) => r.nonce === mine);
     if (took) {
-      // After its yes has ended nothing the network drops can bring it back. Before that, what took the number has to be old enough.
-      if (!it?.success && !over(head) && (await look(chain, sender, took.block)).time + SURE_SECONDS > head.time) return waiting();
-      return it ? { status: { state: "done", success: it.success, txHash: it.txHash }, gwei: it.gwei } : never;
+      // What took the number has to be old enough, or the network can drop it and run another one there. For itself that is over once its yes has ended; for the others at its number,
+      // whose dollars come back when it failed, it isn't. And `until` is the word of whoever asks.
+      if (!it?.success && (it || !over(head)) && (await look(chain, sender, took.block)).time + SURE_SECONDS > head.time) return waiting();
+      return it ? { status: { state: "done", success: it.success, txHash: it.txHash }, ran: { gwei: it.gwei, ended: it.success ? Number(head.time - SURE_SECONDS) : Infinity } } : never;
     }
     if (last === head.number) return waiting();
     if (over(head)) {
@@ -115,7 +114,7 @@ export interface Place { id: number; wallet: Address; nonce: number; from: numbe
  * What ran at that nonce: `nothing` we could have paid for, one operation and its cost, or not known yet: `from` is where to go on. `hidden`: the nonce was used by that block, and
  * the record doesn't show by what, so it may have been ours. At most 3 calls.
  */
-export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | { hidden: number } | { hash: Hex; gwei: number } | { from: number }> {
+export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | { hidden: number } | { hash: Hex; gwei: number; success: boolean } | { from: number }> {
   const over = (at: Look) => at.time > BigInt(p.until) + SURE_SECONDS;
   const free = (at: Look) => at.nonce <= BigInt(p.nonce);
   const head = await look(chain, p.wallet, "latest");
@@ -124,7 +123,7 @@ export async function whatRan(p: Place, chain: Chain): Promise<"nothing" | { hid
   if (free(head)) return "nothing";
   const last = least(BigInt(p.from) + SEARCH - 1n, p.ends ? BigInt(p.ends) : head.number);
   const ran = (await ranBetween(chain, p.wallet, BigInt(p.from), last)).find((r) => r.nonce === BigInt(p.nonce));
-  if (ran) return { hash: ran.hash, gwei: ran.gwei };
+  if (ran) return { hash: ran.hash, gwei: ran.gwei, success: ran.success };
   if (p.ends) return Number(last) < p.ends ? { from: Number(last) + 1 } : { hidden: p.ends };
   // As in `outcome`: a node that doesn't know that block's state any more doesn't stop the search.
   const there = last === head.number ? head : await look(chain, p.wallet, last).catch(() => null);

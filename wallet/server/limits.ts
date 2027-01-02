@@ -1,4 +1,4 @@
-// What BitCorn pays for in any 24 hours. These are Ethan's numbers to change, here and
+// What BitCorn pays for in any 24 hours, and how many dollars it passes on. These are Ethan's numbers to change, here and
 // nowhere else. What they stop: SECURITY.md.
 //
 // BitCorn pays for members. A member's node gets a ticket for them (server/index.ts, /ticket), and what the ticket pays for is
@@ -18,6 +18,11 @@ export type Purpose = "create" | "move" | "recover" | "out";
 export type Pot = "create" | "member" | "recover" | "out";
 
 export const LIMITS = {
+  /**
+   * What members may pay through BitCorn in 24 hours, in dollars of USDC, BitCorn's fee among them: Ethan, 2026-12-30. Raising one is a new decision of his. Paying alone counts.
+   * Sending out and bringing in don't: a member can always take all of their money out.
+   */
+  dollars: { aPayment: 1_000, aMemberADay: 2_500, aDayInAll: 10_000 },
   /**
    * A ticket is good for an hour: long enough to write 12 words on paper before the wallet is made. `uses`: how often one may
    * be asked with, each time three calls to Coinbase. "Try again" is a use. So a copied ticket can't use up its member's hour.
@@ -68,7 +73,7 @@ export const LIMITS = {
   looks: [1_000, 3_000, 10_000],
   /**
    * Plain reads of the chain an hour (`/rpc`), for a connection and the blocks around it. Each is one call to the Base node. Counted on 2026-12-26 for a wallet with 3 keys: a payment
-   * takes 19, from the window opening to its end, and one more for each time its screen is kept fresh; the wallet's own page 12, linking 11, getting back in 26. So one connection has
+   * takes 19, from the window opening to its end, and one more when it is tapped so late that its price is asked for anew; the wallet's own page 12, linking 11, getting back in 26. So one connection has
    * room for six members who each make a whole day's 40 payments in the same hour.
    */
   reads: [5_000, 15_000, 50_000],
@@ -91,4 +96,6 @@ export const LIMITS = {
   /** The most gas one operation may be counted at. An ordinary one is about 2,900,000 by the same count. */
   gasPerOperation: 4_000_000,
 };
+/** One dollar, as USDC counts. */
+export const DOLLAR = 1_000_000;
 export const DAY_MS = 24 * 60 * 60 * 1000;

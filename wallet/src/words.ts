@@ -1,9 +1,11 @@
 // Every sentence a member reads in the wallet window. Ethan approves these; nothing is
 // worded anywhere else.
+import { LIMITS } from "../server/limits.ts";
 import { MAINNET_ON } from "./config.ts";
 import type { FailureCode, WordsFound } from "./failure.ts";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+const limit = (amount: number) => `$${amount.toLocaleString("en-US")}`;
 /** Where USDC has to be sent on. */
 const BASE = MAINNET_ON ? "the Base network" : "the Base Sepolia test network";
 /** What came on a wallet and went off it since, without the part that is none. */
@@ -39,7 +41,6 @@ export const T = {
   // Recovery, set up first
   choose: "First, a way back in. If you lose this device, it's the only way to get your money back. BitCorn can't do it for you.",
   chooseWords: "Write down 12 words", chooseWordsText: "On paper, kept somewhere safe and away from this device.",
-  chooseDevice: "Use a second device", chooseDeviceText: "Another phone, a tablet or a security key, kept somewhere else. If BitCorn ever closed, only the 12 words would still work.",
   wordsTitle: "Your recovery words",
   words1: "Write these 12 words on paper, in order. Anyone who has them can take your money, so don't photograph them or save them on a device.",
   /** Also what "Show me the words again" leads to: so never "these words are new" here, or someone could cross out the right paper. */
@@ -51,13 +52,18 @@ export const T = {
   checkTwo: "Check only two now, the rest later", checkWord: (n: number) => `Word ${n}`, showWords: "Show me the words again",
   passkeyTitle: "Set up your face, fingerprint or PIN", passkey: "This is how you open your wallet every day. Your phone may call it a passkey.",
   sharedAccount: "Do you share your Apple or Google account with somebody? Then their devices may be able to open your wallet too.", passkeyButton: "Set it up",
-  secondTitle: "Now your second device", second: "Your phone or computer will ask where to save it. Pick another phone or a security key, not this device.", secondButton: "Set up my second device",
   settingUp: "Setting up your wallet…", settingUpText: "This takes a few seconds. BitCorn pays for it.",
   readyTitle: "Your wallet is ready",
-  trySecondTitle: "Try your second device", trySecond: "Unlock with it once, so we know it works. Then keep it somewhere safe: it opens this wallet even if you lose this one.", tryButton: "Try it",
+
+  // One more device, from the wallet's own page. Under `oneMore`, and then `tryNewTitle`
+  addDevice: "Another phone, a tablet or a security key can open this wallet too. Whoever can unlock it can move your money, so keep it somewhere safe. Keep your 12 words all the same: if BitCorn ever closed, only they would still work.",
+  second: "Your phone or computer will ask where to save it. Pick another phone or a security key, not this device.",
+  tryAdded: "Unlock with the new device once, so we know it works before it's added to your wallet.", tryButton: "Try it",
+  adding: "Turning on your other device…", addedTitle: "Your other device opens this wallet now",
+  added: "Nothing was turned off, and your money stays where it is. The next time you open your wallet here, we'll ask if it was you who added it.",
 
   // Recovering
-  recoverTitle: "Get back into your wallet", recover: "Use what you set up when you made the wallet.",
+  recoverTitle: "Get back into your wallet", recover: "Use your 12 words, or another device you set up.",
   recoverWords: "Use my 12 words", recoverDevice: "Use another device I set up",
   typeTitle: "Type your 12 words", type: "In order, with a space between them. Only ever type them on this page.",
   /** Only in a window or tab that a node's page opened. */
@@ -283,8 +289,9 @@ export const FAILURES: Record<FailureCode, Said> = {
   not_an_amount: no("That isn't an amount.", "Use numbers, like 1850 or 1850.50."),
   too_little_usdc: no("Your wallet doesn't hold that much money.", "Use a smaller amount, or add money first."),
   router_paused: no("BitCorn payments are paused right now.", "Try again later. You can still send USDC straight to an address."),
-  over_payment_cap: no("This is more than one BitCorn payment can be.", "Split it into smaller payments."),
-  over_daily_cap: no("BitCorn's payments have reached today's limit for everyone together.", "Try again tomorrow."),
+  over_payment_cap: no(`One payment through BitCorn can be ${limit(LIMITS.dollars.aPayment)} at most.`),
+  over_member_day: no(`This would bring your payments through BitCorn to more than ${limit(LIMITS.dollars.aMemberADay)} in 24 hours.`, "Pay less now, or try again later."),
+  over_daily_cap: no("BitCorn's payments have reached today's limit for everyone together.", "Try again later."),
   fee_changed: no("BitCorn's fee changed.", "Look at the new figures before you approve."),
   fee_unknown: no("We couldn't read BitCorn's fee, so we can't show you what you'd be agreeing to.", later),
   reverted: { what: "The network turned this payment down.", sent: "returned", next: "Check your balance, then try again." },

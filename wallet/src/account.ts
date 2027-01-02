@@ -1,5 +1,5 @@
 // The wallet itself: Coinbase's open Smart Wallet contract (v1.1, EntryPoint 0.6). The
-// member's passkey is one key on it and their recovery (12 words, or a second passkey) is
+// member's passkey is one key on it and their 12 words are
 // another. No key is ever kept by this page or sent anywhere.
 import {
   bytesToHex, concatHex, getAddress, hexToBytes, isAddressEqual, pad, size, slice, stringToBytes, toHex,
@@ -17,7 +17,7 @@ export type Client = PublicClient<Transport, Network["chain"]>;
 /** `away`: made on, or answered by, a security key or another phone, by the browser's own word. So this device may not have it next time. */
 export type Passkey = WebAuthnAccount & { away?: boolean };
 export type Signer = Passkey | LocalAccount;
-/** The way back in the member chose: 12 words, or a second device. */
+/** What the wallet was made with. Every one has 12 words; `device` is one from before 2027-01-01, with a second device and no words. None is made any more. */
 export type Way = "words" | "device";
 /** A wallet and the one of its keys that signs. */
 export interface Wallet { address: Address; signer: Signer; ownerIndex: number; way: Way }
@@ -32,7 +32,7 @@ const random = (bytes: number): Hex => bytesToHex(crypto.getRandomValues(new Uin
  * Any kind of passkey (R-101): the device offers all it has. It must be findable without
  * anything stored here, and must check the person (a PIN, a face, …). A device keeps one passkey per user id and
  * writes over it, so each gets an id of its own: making a new one never takes an old one away.
- * `elsewhere` asks for another device or a security key, for a backup.
+ * `elsewhere` asks for another device or a security key, for one more device.
  */
 export async function createPasskey(name: string, address: Address, way: Way, not: string[] = [], elsewhere = false): Promise<Passkey> {
   const credential = await createWebAuthnCredential({
@@ -142,7 +142,7 @@ export function countKeys(owners: KeyOnWallet[], address: Address) {
   return { passkeys, starter, other: owners.length - passkeys - Number(starter) };
 }
 
-/** A passkey, and the way back in the member chose. The key a second-device wallet starts from is nobody's way back in, and must be gone. */
+/** A passkey, and the way back in that the wallet was made with. The key a second-device wallet starts from is nobody's way back in, and must be gone. */
 export function isWhole(owners: KeyOnWallet[], address: Address, way: Way): boolean {
   const { passkeys, starter } = countKeys(owners, address);
   return way === "words" ? starter && passkeys >= 1 : !starter && passkeys >= 2;
