@@ -1038,6 +1038,22 @@ test("a payment that runs after the network dropped the block with the other one
   assert.equal(await paid(paying(walletAddress(starter()), 1), { who, at }), "over_member_day");
 });
 
+// catches: room made in a member's day by asking about a payment that failed with an end of one's own making, while another at its number can still run if the network drops that block
+test("asked with a made-up end about a payment that has just failed, the others at its number go on counting", async (t) => {
+  const at = await start(), who = newMember(), from = walletAddress(starter());
+  t.after(async () => { ran.clear(); [began, head, say] = [1_800_000_000, START, null]; await at.stop(); });
+  [began, head] = [Math.floor(Date.now() / 1000) - 1000, START + 1000];
+  say = twoMinutes();
+  const [large, small] = [(await ask(paying(from, ONE), { who, at })).body, (await ask(paying(from, 1), { who, at })).body];
+  runs(small, false);
+  assert.equal((await askAbout({ ...small, until: 1 }, at)).state, "waiting");
+  ran.clear();
+  runs(large);
+  assert.equal((await askAbout(large, at)).state, "done");
+  for (const amount of DAY.slice(1)) assert.equal(await paid(paying(walletAddress(starter()), amount), { who, at }), "paid");
+  assert.equal(await paid(paying(walletAddress(starter()), 1), { who, at }), "over_member_day");
+});
+
 // catches: a member's day held by a payment whose number they used to send their money out instead; given back while that payment could still run; and money brought in counted as if it were paid
 test("sending out at a payment's number gives its dollars back once its yes has ended, and bringing in counts for nothing", async (t) => {
   const keep = folder(), who = newMember(), from = walletAddress(starter());

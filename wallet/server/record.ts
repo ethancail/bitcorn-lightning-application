@@ -86,8 +86,9 @@ export async function outcome({ hash, sender, nonce, block, until }: Sent, chain
     const it = ran.find((r) => r.hash === hash.toLowerCase());
     const took = it ?? ran.find((r) => r.nonce === mine);
     if (took) {
-      // After its yes has ended nothing the network drops can bring it back. Before that, what took the number has to be old enough.
-      if (!it?.success && !over(head) && (await look(chain, sender, took.block)).time + SURE_SECONDS > head.time) return waiting();
+      // What took the number has to be old enough, or the network can drop it and run another one there. For itself that is over once its yes has ended; for the others at its number,
+      // whose dollars come back when it failed, it isn't. And `until` is the word of whoever asks.
+      if (!it?.success && (it || !over(head)) && (await look(chain, sender, took.block)).time + SURE_SECONDS > head.time) return waiting();
       return it ? { status: { state: "done", success: it.success, txHash: it.txHash }, ran: { gwei: it.gwei, ended: it.success ? Number(head.time - SURE_SECONDS) : Infinity } } : never;
     }
     if (last === head.number) return waiting();
