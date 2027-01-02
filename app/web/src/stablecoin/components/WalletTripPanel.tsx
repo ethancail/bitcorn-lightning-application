@@ -169,7 +169,7 @@ function words({ ask, state, code, message, unheard, forgotten }: Trip, name: st
   }
   // Stopped at the last step of getting a wallet. The wallet is there: it was made, or opened, before the link was asked for.
   const unlinked: Said | null = ask.type === "link" && !ask.linked
-    ? { plain: true, title: "Your wallet isn't linked to this page yet.", text: "The wallet itself is fine. Keep your 12 words or your second device: they open it. Try again to link it." } : null;
+    ? { plain: true, title: "Your wallet isn't linked to this page yet.", text: "The wallet itself is fine. Keep your 12 words: they open it. Try again to link it." } : null;
   switch (state) {
     case "waiting":
       return isMoney(ask)

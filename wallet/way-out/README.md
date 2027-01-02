@@ -9,7 +9,7 @@ For the day when `wallet.bitcornlightning.com` is gone and doesn't come back. Wh
 - a little **ETH on the Base network**: about a dollar's worth is far more than enough. It pays the network, because BitCorn isn't there to do it
 - **the address your money should go to.** It has to take **USDC on Base**, like your USDC address on Base at Coinbase
 
-**A wallet made with a second device and no words can't be opened this way.** Nothing can open it without BitCorn's page.
+**A wallet made before 2027 with a second device and no words can't be opened this way.** Nothing can open it without BitCorn's page.
 
 > **Your 12 words are your money.** Type them only into this script, on a computer you trust. Nobody who helps you needs to see them.
 > Pages and people that offer to "recover" a wallet want your words. Don't use them.

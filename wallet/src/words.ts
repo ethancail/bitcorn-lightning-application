@@ -41,7 +41,6 @@ export const T = {
   // Recovery, set up first
   choose: "First, a way back in. If you lose this device, it's the only way to get your money back. BitCorn can't do it for you.",
   chooseWords: "Write down 12 words", chooseWordsText: "On paper, kept somewhere safe and away from this device.",
-  chooseDevice: "Use a second device", chooseDeviceText: "Another phone, a tablet or a security key, kept somewhere else. If BitCorn ever closed, only the 12 words would still work.",
   wordsTitle: "Your recovery words",
   words1: "Write these 12 words on paper, in order. Anyone who has them can take your money, so don't photograph them or save them on a device.",
   /** Also what "Show me the words again" leads to: so never "these words are new" here, or someone could cross out the right paper. */
@@ -53,13 +52,18 @@ export const T = {
   checkTwo: "Check only two now, the rest later", checkWord: (n: number) => `Word ${n}`, showWords: "Show me the words again",
   passkeyTitle: "Set up your face, fingerprint or PIN", passkey: "This is how you open your wallet every day. Your phone may call it a passkey.",
   sharedAccount: "Do you share your Apple or Google account with somebody? Then their devices may be able to open your wallet too.", passkeyButton: "Set it up",
-  secondTitle: "Now your second device", second: "Your phone or computer will ask where to save it. Pick another phone or a security key, not this device.", secondButton: "Set up my second device",
   settingUp: "Setting up your wallet…", settingUpText: "This takes a few seconds. BitCorn pays for it.",
   readyTitle: "Your wallet is ready",
-  trySecondTitle: "Try your second device", trySecond: "Unlock with it once, so we know it works. Then keep it somewhere safe: it opens this wallet even if you lose this one.", tryButton: "Try it",
+
+  // One more device, from the wallet's own page. Under `oneMore`, and then `tryNewTitle`
+  addDevice: "Another phone, a tablet or a security key can open this wallet too. Whoever can unlock it can move your money, so keep it somewhere safe. Keep your 12 words all the same: if BitCorn ever closed, only they would still work.",
+  second: "Your phone or computer will ask where to save it. Pick another phone or a security key, not this device.",
+  tryAdded: "Unlock with the new device once, so we know it works before it's added to your wallet.", tryButton: "Try it",
+  adding: "Turning on your other device…", addedTitle: "Your other device opens this wallet now",
+  added: "Nothing was turned off, and your money stays where it is. The next time you open your wallet here, we'll ask if it was you who added it.",
 
   // Recovering
-  recoverTitle: "Get back into your wallet", recover: "Use what you set up when you made the wallet.",
+  recoverTitle: "Get back into your wallet", recover: "Use your 12 words, or another device you set up.",
   recoverWords: "Use my 12 words", recoverDevice: "Use another device I set up",
   typeTitle: "Type your 12 words", type: "In order, with a space between them. Only ever type them on this page.",
   /** Only in a window or tab that a node's page opened. */

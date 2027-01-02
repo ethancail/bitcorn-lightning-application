@@ -36,7 +36,11 @@ try {
   await page.click("#link");
   await page.locator("#backup-words").waitFor();
   show("the same tab: knows who asked", (await page.locator("#asker").innerText()).endsWith(NODE));
-  await page.click("#backup-device");
+  await page.click("#backup-words");
+  const words = await page.locator("#words li").allInnerTexts();
+  await page.click("#words-done");
+  await page.fill("#recovery-words", words.join(" "));
+  await page.click("#check");
   await page.click("#make-passkey");
   const said = await page.locator(".problem:not(:empty)").innerText({ timeout: 4000 }).catch(() => "no answer after 4 s");
   console.log(`     asking for a passkey, which this version can't make: ${said}`);

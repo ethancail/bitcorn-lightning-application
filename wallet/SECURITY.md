@@ -12,7 +12,8 @@ They found ten faults in the code, then twenty-three, then three, in the wallet'
   decides which operations BitCorn pays Coinbase to put on the network.
 - **The wallet:** Coinbase's Smart Wallet contract v1.1 on Base, EntryPoint 0.6. Its repository holds audits by Cantina, Certora and
   Code4rena, all dated from December 2023 to April 2024. We haven't checked that they cover v1.1's exact code.
-- **The keys:** a passkey on the member's device, and a recovery: 12 written words, or a passkey on a second device.
+- **The keys:** a passkey on the member's device, and 12 written words as the way back in. Whoever wants one can put a second device on top, later, from the wallet's own page.
+  Until 2027-01-01 a member could choose a second device in place of the words. Ethan decided that day that everybody gets the words. No wallet is made without them any more; one that was still opens and works.
   No key is stored by the page or sent anywhere. The browser keeps the wallet's address, which kind of recovery it has, whether its 12 words were checked here (`right` or `later`, never a word), the
   passkey's public key and its id, the public keys each wallet had when it was last opened, and what was sent: to whom, by what name, how much, its reference, and what it takes to look it up.
 
@@ -56,7 +57,7 @@ There is no login, no cookie, no admin page, and no route that changes a limit.
 ## The six things it can sign
 
 Making the wallet (or finishing one whose making stopped halfway), linking it, paying through the router, sending USDC, collecting USDC that the member's MetaMask signed over to it, and replacing
-passkeys (`policy.ts`). For each operation, `describe()` reads the bytes, rebuilds the operation from what it understood, and refuses
+passkeys (`policy.ts`). Putting one more device on is that last one with nothing taken off. For each operation, `describe()` reads the bytes, rebuilds the operation from what it understood, and refuses
 unless the result is identical. The server runs the same function before it pays.
 
 **A payment or a send** is drawn on screen from what `describe()` returned, after the server's last chance to change anything. **Making
@@ -64,8 +65,8 @@ and recovering** use fixed sentences instead. What they say *afterwards* is said
 from the chain. How many passkeys were turned off is the number the operation that ran took off, and it is said only when the chain shows that none of them is left.
 
 It never signs a call that is good on several networks at once, an approval larger than the payment, a call carrying ETH, or a contract
-upgrade. **No screen of it takes the recovery words off a wallet.** Finishing a second-device wallet does take a key off: the one it started from, which nobody holds. The bytes
-of that look the same for a wallet with words, so the server pays for it only where no other key was ever added.
+upgrade. **No screen of it takes the recovery words off a wallet,** and `describe()` refuses a new passkey that comes with that. Finishing a second-device wallet does take a key off: the one it started from, which nobody holds. This page doesn't
+ask for that any more; our server still pays for it, for a window that was loaded before. The bytes of it look the same for a wallet with words, so the server pays only where no other key was ever added.
 
 ## Attackers
 
@@ -189,7 +190,7 @@ fingerprint each time. The contract itself doesn't insist on that; the window do
 1. **Take the lost phone out of the Apple or Google account.** A passkey kept in such an account copies itself to every device still in it, a new one too, and is only as safe as that account. It is the first thing on "Set up this device", before anything is made.
    Whoever skipped it reads on "You're back in" to do it now and then to get back in once more, because the new passkey can have reached the lost phone meanwhile.
 2. On another device, use the 12 words or another passkey. That puts a new passkey on and, in the same operation, takes off **every** key but the
-   new one, the one approving it and the 12 words. Before anything is made, the page says how many that is and that a second device is among them. **If the keys change while the member is doing this,** it says so and shows the new
+   new one, the one approving it and the 12 words. Before anything is made, the page says how many that is, and that they go off on every device, one the member still has too. **If the keys change while the member is doing this,** it says so and shows the new
    figures before they approve; with the 12 words it asks for a tap that it otherwise doesn't need. A key that comes on after that, while the operation is on its way, is found by reading the
    chain again: the page says so and offers to start over. How many it says were turned off is the number that operation took off.
 3. **If someone else may have used the wallet, make a new one and send everything to it.** A recovery can't undo all a thief can do. This is said once the member is back in, on "You're back in", and not before: until then they can't send anything out.
@@ -200,6 +201,7 @@ If the thief is quicker, the money is gone. There is no freeze, by us or anyone.
 someone to take USDC later; the wallet pointed at another contract. A recovery takes off the first. **It can't undo the others.** A USDC permission lives in the USDC contract and
 outlasts every key. Finding one means searching the network's whole history, which our Base node allows 200 blocks at a time, so the page doesn't look, and says so. For a wallet pointed at another contract our server
 refuses to pay, so a recovery here fails.
+**They can put a device of theirs on with this page's own button too** ("Set up one more device"). It takes one unlock of the phone, as sending everything out does. The page doesn't count that key as seen, so the next opening in this browser asks whether that was the member, as after getting back in.
 **How the member can notice:** each browser remembers which keys a wallet had when it was last opened there, and says so when they have changed, even if there are as many as before. It can't
 notice for a browser that never opened the wallet, or when the thief used that same browser and answered the question.
 
@@ -231,7 +233,7 @@ failed paid nobody, and comes back when that is known. When something ran and th
 - **A yes of Coinbase's without an end** that we can read (none was ever seen) counts for the day it was given, and could run after it.
 - **A Base node that lies:** when it says that a payment failed, or that a wallet's number is still free when it isn't, the dollars are given back though they went. One that is only behind can't do that, because the number and the time come in one answer, of one block (`look` in `server/record.ts`); with it they come back later. And **if the book is ever lost,** what was paid that day is forgotten with it.
 
-**Without our server** a wallet with 12 words can always be emptied (`way-out/`). One with a second device and no words can't: its passkeys work at our address only ("A dishonest or broken Base node, or Coinbase").
+**Without our server** a wallet with 12 words can always be emptied (`way-out/`). Every wallet made since 2027-01-01 has them. One with a second device and no words can't: its passkeys work at our address only ("A dishonest or broken Base node, or Coinbase").
 
 ### Someone who wants to spend BitCorn's money
 See `server/limits.ts`. In any 24 hours, whatever anyone does, the most BitCorn agrees to pay is the four totals added up:
@@ -250,7 +252,7 @@ became of an operation is read from the Base node, so asking about it costs Coin
 
 What a ticket can't pay for any more goes on as if there were none, where that is possible. So a ticket never leaves a member worse off than having none.
 
-**Without a ticket** it pays for two things, because whoever lost everything may have no node, and a membership may have lapsed: getting back into a wallet, and sending its money out. Only on a
+**Without a ticket** it pays for two things, because whoever lost everything may have no node, and a membership may have lapsed: getting back into a wallet, and sending its money out. Putting one more device on is the same operation as getting back in, and counts as one: on the day a member does that, one less is left. Only on a
 wallet that a member's ticket once paid for; one that a ticket was to make counts once the network's record shows that our own operation made it. All of one member's wallets share a day of 5 and 10. **But each wallet has its own first 2 and 2, whatever the others have used,** because a wallet counted to a member
 doesn't have to be theirs: whoever once held a new-wallet ticket of theirs has made it. From one part of the internet it is only so much:
 
@@ -345,7 +347,7 @@ A node whose membership is active isn't held up by any of the first three. Membe
 A wrong balance or a wrong fee on screen: the router can't take more than 1%, but the window doesn't check the figure it was told. A wallet said not to be finished, or its keys to have changed. It never says on such an answer that a
 wallet holds no money or that a passkey can be deleted. The total that leaves can't change. Coinbase can refuse to carry a payment, for
 everyone or for one member. The 12 words work with any other software that knows this wallet contract, so nobody can lock a member out for good while the words are on the wallet. Any one passkey can take them off.
-With two passkeys and no words, the member **does** depend on our address staying up: passkeys work nowhere else.
+With two passkeys and no words, as a wallet could be made until 2027-01-01, the member **does** depend on our address staying up: passkeys work nowhere else.
 
 ## Known gaps
 
@@ -425,10 +427,10 @@ With two passkeys and no words, the member **does** depend on our address stayin
    each make a whole day's 40 payments in the same hour. Over it, the window says that too many requests came from this connection, and to try again: never anything about a payment. A phone company that puts very many members behind one address could reach it, or a stranger there on purpose. **A send with a false signature** costs 3 calls too, before anybody can know that it is false. Until 2026-12-29 nothing counted those: 400 of them were 1,200 questions, from somebody with no ticket and no key. Now one operation can be brought to us 10 times in an hour (`triesPerOperation`). That goes by the operation and not by the connection, so no neighbour can use it up for a member,
    and past it the answer is "we don't know", never "nothing was sent": one of those before may have gone. The operations themselves are held to so many for a connection, a wallet and a member. A Cloudflare rule should cap all of it, and the node's own account a day's cost: points 1 and 2 under "The mainnet switch".
 5. **Internet addresses** are kept of everyone who opens the wallet, to count plain reads and questions about what became of an operation, and of whoever comes without a ticket: for about an hour to count calls, and for up to a day with a place in the pots. They are cleared when the next such thing is counted after that. With a ticket the member's node ID is kept as well, for a day, and which wallets were theirs, for good.
-6. **Words typed on a device that is already compromised** are lost. The second-device recovery doesn't have this problem.
+6. **Words typed on a device that is already compromised** are lost. Getting back in with a second device doesn't have this problem.
 7. **The older passkey standard on some Windows 10 PCs** isn't supported by the contract. The window says to use a phone or a security key.
 8. **Very many keys.** One recovery can take off about 80 keys by the size our server accepts, but when a passkey approves it, the gas limit comes first, at about 45 to 50 (the review's measurement; we tried 13). A thief who first added more
-   could make our server refuse it. The 12 words, if they are still on the wallet, work with other software. A second-device wallet has nothing else.
+   could make our server refuse it. The 12 words, if they are still on the wallet, work with other software. A wallet with a second device and no words has nothing else.
 9. **A recovery takes the good ones off too.** Nobody can tell which passkey was lost, so a member with passkeys on three devices sets the others up again.
 10. **A passkey that is gone still counts.** The chain shows which keys may open a wallet, not whether a device still has them. "2 passkeys" can be one, if the other was deleted from its device. So the node hears "it opens on this device" only after this device has unlocked it by itself, there and then, and the wallet's own page shows the money without having tried.
     **Another phone, by its QR code, or a security key opens it on any computer,** and until 2026-12-29 the node heard "on this device" then too: whoever believed that could give the old phone away. The browser says who answered (`authenticatorAttachment`), and we go by that. One that doesn't say counts as this device.
@@ -447,7 +449,7 @@ With two passkeys and no words, the member **does** depend on our address stayin
    **Still open:** nobody has seen it work from the server itself, and we found no limit on its cost in Coinbase's documentation, so a limit on what it may cost in a day is still to be found or made.
 2. **Cloudflare's paid plan** ("Cloudflare's plan", above), and the server published once more after the change: what was published before keeps the free plan's 10 ms of computing for a request. With a rule at Cloudflare that caps the requests from one address, and an alert on the cost. Not a spending limit: that one stops everything, like the end of the free plan's day.
 3. **The real sponsor.** `SPONSOR_URL` for the main network. A wallet made, a payment, money moved out and a recovery, each once.
-4. **A real phone.** An iPhone in Safari and an Android phone: a wallet made, a payment, and getting back in with the 12 words.
+4. **A real phone.** An iPhone in Safari and an Android phone: a wallet made, a payment, one approved after more than two minutes on the screen (the unlock then comes a few seconds after the tap, and Safari may not like that), one more device put on, and getting back in with the 12 words.
 5. **The real MetaMask.** Money brought over once, on a computer.
 6. **The treasury's key.** `SUBSCRIPTION_PUBLIC_KEY`, the same as on the app's own Worker, or nobody gets a ticket.
 7. **The app's own Worker** reads the main network, from a provider that answers searches there too. The node's list of payments comes from it, and the page goes by nothing else: without it no payment is ever called unsent that needs the list, and one whose answer was lost never shows as paid.

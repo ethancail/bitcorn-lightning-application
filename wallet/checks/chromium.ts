@@ -77,6 +77,7 @@ async function reopen(page: Page, id: string, passkeys: any[]) {
 }
 /** `lazy`: as somebody who would rather copy than write. */
 async function createWithWords(w: Page, lazy?: () => Promise<void>): Promise<string> {
+  await w.locator("#backup-words").waitFor(); // in one tab the browser may still be on its way here, and then it draws nothing
   await shot(w, "01-create");
   await w.click("#backup-words");
   const words = await w.locator("#words li").allInnerTexts();
@@ -387,34 +388,53 @@ try {
     await other.close();
     await stranger.close();
 
-    // A phone: one tab, and a second passkey instead of words
+    // A phone: one tab, and a second device on top of the words
     const phone = await browser.newContext({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
     const tab = await phone.newPage();
     watch(tab);
     const first = await simulator(tab);
     await open(tab, NODE);
     await tab.click("#link");
-    await tab.click("#backup-device");
-    await tab.click("#make-passkey");
-    await title(tab, "Now your second device");
-    await shot(tab, "18-second-device");
-    const usb = await key(first.cdp, "usb");
-    await tab.click("#make-second");
-    await title(tab, "Try your second device");
-    await shot(tab, "18-try-second");
-    await tab.click("#try-passkey");
-    // The second device goes in a drawer: a simulated key otherwise answers every request by itself.
-    const touch = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: usb, enabled });
-    await tab.locator("body[data-ready='1']").or(tab.locator("#approve")).first().waitFor();
-    await touch(false);
+    await createWithWords(tab);
     await tab.click("#approve");
     await logged(tab, "LINKED");
     const two = await address(tab);
     await app.fork.giveUsdc(two, 20_000_000n);
+    const own = await phone.newPage();
+    watch(own);
+    const ownSim = await simulator(own);
+    const [daily] = (await first.cdp.send("WebAuthn.getCredentials", { authenticatorId: first.id })).credentials;
+    await ownSim.cdp.send("WebAuthn.addCredential", { authenticatorId: ownSim.id, credential: daily });
+    await own.goto(WALLET);
+    await own.locator("#add-device").waitFor();
+    await shot(own, "18-own-page");
+    await own.click("#add-device");
+    await shot(own, "18-one-more-device");
+    const extra = await key(ownSim.cdp, "usb");
+    await own.click("#make-second");
+    await title(own, "Try it once");
+    await shot(own, "18-try-it");
+    await own.click("#try-passkey");
+    await title(own, "Now approve it");
+    // The second device goes in a drawer: a simulated key otherwise answers every request by itself.
+    await ownSim.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: extra, enabled: false });
+    await shot(own, "18-approve-it");
+    await own.click("#approve");
+    await title(own, "Your other device opens this wallet now");
+    await shot(own, "18-added");
+    const opens = await own.locator("main").innerText();
+    show("a second device on top, from the wallet's own page with no ticket, by the real server and contracts: the 12 words are still on", opens.includes("2 passkeys and your 12 words"), opens);
+    const [onTop] = (await ownSim.cdp.send("WebAuthn.getCredentials", { authenticatorId: extra })).credentials;
+    await own.close();
     await tab.click("#pay");
+    if (await tab.locator("#it-was-me").waitFor({ timeout: 3000 }).then(() => true, () => false)) await tab.click("#it-was-me");
     await tab.click("#approve");
     await logged(tab, "SENT pay");
-    show("a phone, all in one tab: made with a second passkey, linked and paid", (await holds(two)) === 18_500_000n);
+    show("a phone, all in one tab: made, linked, and it pays with the second device on it too", (await holds(two)) === 18_500_000n);
+    const usb = await key(first.cdp, "usb");
+    const touch = (enabled: boolean) => first.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: usb, enabled });
+    await touch(false);
+    await first.cdp.send("WebAuthn.addCredential", { authenticatorId: usb, credential: onTop });
 
     // Back button with no answer, then the next one is a window
     await tab.click("#pay");
@@ -425,7 +445,7 @@ try {
     show("came back with no answer: the next try opens a window instead", fallback.url().startsWith(WALLET));
     await fallback.close();
 
-    // No node at all: the member goes straight to the wallet's address, with only the second passkey left
+    // No node at all: the member goes straight to the wallet's address, with only the second device left
     await first.cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first.id });
     await touch(true);
     await tab.goto(WALLET);
@@ -460,7 +480,7 @@ try {
     await tab.click("#review");
     await tab.click("#approve");
     await title(tab, "Sent");
-    show("no node at all: the second passkey brings the wallet back and sends all of it out", (await holds(two)) === 0n);
+    show("no node at all: the second device brings the wallet back and sends all of it out", (await holds(two)) === 0n);
 
     // The page that asked must be known
     await tab.goto("about:blank");
@@ -474,7 +494,8 @@ try {
     await bareCdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: false, automaticPresenceSimulation: true } });
     await bareTab.addInitScript(() => { window.open = () => null; });
     await open(bareTab, NODE);
-    for (const id of ["#link", "#backup-device", "#make-passkey"]) await bareTab.click(id);
+    await bareTab.click("#link");
+    await createWithWords(bareTab);
     await bareTab.waitForTimeout(2500);
     show("a security key with no PIN set is not accepted", (await bareTab.locator("h1").innerText()) === "Set up your face, fingerprint or PIN");
 

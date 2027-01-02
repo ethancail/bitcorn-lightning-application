@@ -52,16 +52,15 @@ Run one of these at a time in one folder: each builds `dist/` anew.
 
 ## How a wallet is made
 
-It is Coinbase's open Smart Wallet contract, v1.1. Its address follows from the one key it starts with:
+It is Coinbase's open Smart Wallet contract, v1.1. Its address follows from the one key it starts with: the key that the 12 words make. The passkey is added in the same step. So the words alone find and open it, always.
 
-- **12 words:** it starts from the words' key, and the passkey is added in the same step. So the words alone find and open it, always.
-- **A second device:** it starts from a key that exists for a moment, and that key is removed in the step that adds the two passkeys.
-  Each passkey carries the wallet's address, so either one finds it. The second one has to unlock once before the wallet is made.
-
-BitCorn puts it on the network at once. The page won't use a wallet for money until the chain shows the whole of it: the 12 words and a passkey,
-or two passkeys with the starting key gone. The chain can't show whether a device still has its passkey, or ever could use it.
+BitCorn puts it on the network at once. The page won't use a wallet for money until the chain shows the whole of it: the 12 words and a passkey. The chain can't show whether a device still has its passkey, or ever could use it.
 A member whose key is on the wallet can always send their own money out, whole or not. The passkey itself says which kind it belongs to, so a starting key never passes for a way back in.
 If making it stops halfway, "Try again" finishes it in one step. If the member left, the page says the wallet was never finished, and a new one can be made.
+
+**A second device is an extra,** put on later from the wallet's own page with "Set up one more device": another phone, a tablet or a security key. It has to unlock once first, then the device the member already had approves it, and nothing comes off. It needs no ticket: BitCorn pays as for getting back in, and counts it as that.
+
+**Until 2027-01-01 a wallet could be made with a second device and no words:** it started from a key that existed for a moment, and that key was removed in the step that added the two passkeys. None is made any more. One that was made so still opens, pays and can be got back into, and is whole only with two passkeys and the starting key gone (`isWhole`).
 
 **The 12 words are checked** when the wallet is made: all of them, or two of them for whoever puts the rest off. They can't be copied from the screen, nor pasted into that check: it is a check of the paper. Where a member gets back in, pasting is fine, and typing them there counts as having checked them. The wallet's own page has "Check my 12 words", which says right or wrong and changes nothing. A wallet with words that is there already, and about which this browser hasn't asked yet, is asked about once before it is linked; the member is sent to that page for it and can go on.
 
@@ -161,11 +160,11 @@ Turning `BITCORN_WALLET_URL` off on a node hides this wallet from the node's pag
 3. Check the address, and approve. However much it is: the limits in dollars are for payments. No fee: BitCorn still covers the network's, also without a membership (`withoutTicket` in `server/limits.ts`: 10 a day for a member, and 2 for each wallet whatever the others used).
 
 - **If it shows another wallet of theirs:** "Open another wallet", at the bottom of that page.
-- **On another device,** or when that one is lost: the same page, "I lost my phone", and the 12 words or the second device.
+- **On another device,** or when that one is lost: the same page, "I lost my phone", and the 12 words or another device that was set up.
 - **What doesn't work any more:** paying through BitCorn, making a new wallet, and bringing money in from MetaMask. Those need a ticket from the node.
 - **What still comes in** to the wallet's address is the member's, and shows on that page. So whoever pays them should get the new address.
 - **A payment that was in doubt** is no longer on the node's page. The wallet's own page looks it up when it is opened in the browser that sent it.
-- **If this page is gone too:** the 12 words still get the money out, with a little ETH and the script in [way-out/](way-out/README.md). Typed into MetaMask they show $0, because the wallet has an address of its own. A wallet with a second device and no words has nothing else (SECURITY.md, "Known gaps"). **So this page has to stay up for as long as any member has money in such a wallet,** whatever the switch says.
+- **If this page is gone too:** the 12 words still get the money out, with a little ETH and the script in [way-out/](way-out/README.md). Typed into MetaMask they show $0, because the wallet has an address of its own. A wallet with a second device and no words, from before 2027-01-01, has nothing else (SECURITY.md, "Known gaps"). **So this page has to stay up for as long as any member has money in such a wallet,** whatever the switch says.
 
 Turned on again, everything is where it was: the link, the payments and their notes.
 
