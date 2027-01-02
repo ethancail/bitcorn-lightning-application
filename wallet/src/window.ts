@@ -532,10 +532,8 @@ async function link(asker: Asker, wallet: Wallet, message: string, linked: Addre
 // ── Paying and sending ─────────────────────────────────────────────────────
 /** Coinbase's yes lasts two minutes. This leaves half a minute of it to unlock and send. */
 const TOO_LONG_MS = 90 * 1000;
-/** How often that is asked for anew behind the screen while the member is on the phone about the address. A ticket is good for 10 tries. After that it waits for their tap. */
-const MOST_RENEWALS = 6;
 
-/** What is on screen stays there; what is behind it is asked for anew before it gets too old. `changed` hears of each new one. */
+/** What is on screen stays there. What is behind it holds room in everybody's day (SECURITY.md, "Holding room without paying"), so only the member's tap asks for it anew. `changed` hears of each new one. */
 function keepFresh<T>(first: T, get: () => Promise<T>, changed: (now: T) => void) {
   let now = first;
   let at = Date.now();
@@ -544,21 +542,10 @@ function keepFresh<T>(first: T, get: () => Promise<T>, changed: (now: T) => void
     const started = Date.now();
     return (going ??= get().then((next) => { now = next; at = started; changed(next); }).finally(() => { going = null; }));
   };
-  let times = 0;
-  let timer: ReturnType<typeof setInterval>;
   return {
     renew,
-    /** From when `on` is on screen, for as long as it is. */
-    watch(on: Node) {
-      timer = setInterval(() => {
-        if (!on.isConnected || times >= MOST_RENEWALS) return clearInterval(timer);
-        // One that fails says nothing: what is on screen is still so, and the member's tap asks again.
-        if (!document.hidden) { times++; void renew().catch(() => {}); }
-      }, TOO_LONG_MS);
-    },
     /** For the member's tap: one that is still good. */
     async take(): Promise<T> {
-      clearInterval(timer);
       if (going) await going.catch(() => {});
       if (Date.now() - at > TOO_LONG_MS) await renew();
       return now;
@@ -682,7 +669,7 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
           // This request can't send it any more. One that wasn't noted can go by a new one, which then knows of that.
           else if (raw.code === "withdrawn" || (raw.code === "not_noted" && asked)) finish(asker, { type: "failed", code: raw.code }, heading, problem(raw.code));
           // Not out yet, and the member stays where they were, with the new figures and that they are new.
-          else if (raw.code === "fee_changed") { report(raw); void fresh.renew().then(() => fresh.watch(yes), stop); }
+          else if (raw.code === "fee_changed") { report(raw); void fresh.renew().catch(stop); }
           // A cancelled unlock can be tried again right here.
           else stop(raw);
           return true;
@@ -705,7 +692,6 @@ async function money(asker: Asker, wallet: Wallet, wanted: MoneyAction, asked: A
     show(notGone ? (pay ? T.payNotGone : T.sendNotGone) : heading, notGone && p(T.notGone), before === false && mark(false, T.noMemory), unsafe, twice(wanted.kind, like) || nodeSaysTwice(seen.alike), changed,
       figuresOnScreen, !pay && exactly(action.amount), whom(to, name, recalled, pay), p(pay ? T.payFinal : T.sendFinal), yes, hint(T.unlockHint), cancel(asker, notGone ? T.cancelIt : T.cancel));
     if (like?.txHash) asker.told?.([like]);
-    fresh.watch(yes);
     whileOpen(yes, () => left() || alike()?.hash !== like?.hash, restart);
   } catch (err) {
     stop(asFailure(err));
@@ -796,7 +782,6 @@ async function collect(asker: Asker, wallet: Wallet, wanted: CollectAction, aske
     show(T.bringApprove, before() === false && mark(false, T.noMemory), unsafe, twice("collect", like), amounts([T.comesIn, amount], [T.noFee, T.none]), exactly(action.amount), labelled(T.fromAccount, address(action.from)), labelled(T.intoWallet, address(wallet.address)),
       p(T.bringFinal), yes, hint(T.unlockHint), cancel(asker));
     if (like?.txHash || like?.arrived) asker.told?.([like]);
-    fresh.watch(yes);
   } catch (err) {
     stop(asFailure(err));
   }

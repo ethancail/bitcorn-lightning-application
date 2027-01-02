@@ -415,30 +415,41 @@ const attacks: Record<string, (x: World) => Promise<void>> = {
     await x.title(q, "Sent");
     x.show("money moved out from the wallet's own page: stopped, told, and then it goes", told.includes(NO_DISK) && x.w.moved.length === before + 1, told);
   },
-  // Review B of the simple wallet: "check it with them, by phone", and after 90 seconds the address was gone.
+  // Review B of the simple wallet: "check it with them, by phone", and after 90 seconds the address was gone. Since 2027-01-01 nothing is asked for behind the screen: an open one held room in everybody's day for 12 minutes.
   "r7 a long call about the address": async (x) => {
     const p = await (await x.visitor()).newPage();
-    await x.device(p);
+    const d = await x.device(p);
     await x.makeWithWords(p);
     await p.clock.install();
-    await x.fromNode(p, x.PAY(1));
-    await x.title(p, "Approve this payment");
-    await p.evaluate(() => { (window as any).same = document.querySelector(".whom .address"); });
     const kept = () => p.evaluate(() => (window as any).same.isConnected && document.querySelector("dl")!.textContent);
-    const before = x.w.prepared;
-    for (let i = 0; i < 8; i++) { await p.clock.runFor(30_000); await sleep(60); }
+    const unlocks = async () => (await d.keys())[0].signCount;
+    const wait = async (minutes: number) => { for (let i = 0; i < minutes * 2; i++) { await p.clock.runFor(30_000); await sleep(30); } };
+    const open = async (n: number) => {
+      await x.fromNode(p, x.PAY(n));
+      await x.title(p, "Approve this payment");
+      await p.evaluate(() => { (window as any).same = document.querySelector(".whom .address"); });
+      return x.w.prepared;
+    };
+    let before = await open(1);
+    await wait(30);
     const said = await x.screen(p);
-    x.show("four minutes later the address and the figures are still there, and nothing is said about it", /\$1\.00/.test(String(await kept())) && !(await p.locator(".problem:not(:empty)").count()) && !/fee changed/.test(said), said);
-    x.show("and behind it BitCorn's yes was asked for anew, before it ran out", x.w.prepared - before === 2, x.w.prepared - before);
-    x.w.feeOf = 100n;
-    for (let i = 0; i < 4; i++) { await p.clock.runFor(30_000); await sleep(60); }
-    x.show("once the fee moves it says so, beside the new figures, and the address stays", (await x.problem(p)).includes("BitCorn's fee changed") && /\$0\.01/.test(String(await kept())) && /\$0\.99/.test(String(await kept())), await kept());
-    for (let i = 0; i < 60; i++) { await p.clock.runFor(30_000); await sleep(20); }
-    x.show("half an hour later it has stopped asking, so that the ticket isn't used up", x.w.prepared - before <= 6, x.w.prepared - before);
-    await p.clock.resume();
+    x.show("half an hour later the address and the figures are still there, and nothing is said about it", /\$1\.00/.test(String(await kept())) && !(await p.locator(".problem:not(:empty)").count()) && !/fee changed/.test(said), said);
+    x.show("and nothing was asked for behind it, so the room it held has come back", x.w.prepared === before, x.w.prepared - before);
     await p.click("#approve");
     await p.waitForURL(`${x.NODE}/stablecoin`);
-    x.show("and the member's tap gets a new one, and pays", x.w.moved.length === 1, x.w.moved.length);
+    x.show("the member's tap gets a new price, and with the same figures it pays", x.w.prepared - before === 1 && x.w.moved.length === 1, `${x.w.prepared - before} asked, ${x.w.moved.length} moved`);
+
+    before = await open(2);
+    x.w.feeOf = 100n;
+    await wait(4);
+    const [old, asked, used] = [await kept(), x.w.prepared - before, await unlocks()];
+    await p.click("#approve");
+    const told = await x.problem(p);
+    x.show("with a fee that moved meanwhile the tap says so, beside the new figures; the address stays, nothing was unlocked and nothing went", asked === 0 && String(old).includes("(0.25%)") && told.includes("BitCorn's fee changed") && String(await kept()).includes("(1%)")
+      && (await unlocks()) === used && x.w.moved.length === 1, `${old} => ${await kept()}, ${(await unlocks()) - used} unlocks`);
+    await p.click("#approve");
+    await p.waitForURL(`${x.NODE}/stablecoin`);
+    x.show("and a second yes, to the new figures, pays", x.w.moved.length === 2 && (await unlocks()) > used, x.w.moved.length);
   },
   "r1 the 12 words turn off every passkey": async (x) => {
     const p = await (await x.visitor()).newPage();

@@ -73,7 +73,7 @@ export const LIMITS = {
   looks: [1_000, 3_000, 10_000],
   /**
    * Plain reads of the chain an hour (`/rpc`), for a connection and the blocks around it. Each is one call to the Base node. Counted on 2026-12-26 for a wallet with 3 keys: a payment
-   * takes 19, from the window opening to its end, and one more for each time its screen is kept fresh; the wallet's own page 12, linking 11, getting back in 26. So one connection has
+   * takes 19, from the window opening to its end, and one more when it is tapped so late that its price is asked for anew; the wallet's own page 12, linking 11, getting back in 26. So one connection has
    * room for six members who each make a whole day's 40 payments in the same hour.
    */
   reads: [5_000, 15_000, 50_000],
