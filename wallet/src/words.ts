@@ -5,6 +5,7 @@ import { MAINNET_ON } from "./config.ts";
 import type { FailureCode, WordsFound } from "./failure.ts";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+const limit = (amount: number) => `$${amount.toLocaleString("en-US")}`;
 /** Where USDC has to be sent on. */
 const BASE = MAINNET_ON ? "the Base network" : "the Base Sepolia test network";
 /** What came on a wallet and went off it since, without the part that is none. */
@@ -284,9 +285,9 @@ export const FAILURES: Record<FailureCode, Said> = {
   not_an_amount: no("That isn't an amount.", "Use numbers, like 1850 or 1850.50."),
   too_little_usdc: no("Your wallet doesn't hold that much money.", "Use a smaller amount, or add money first."),
   router_paused: no("BitCorn payments are paused right now.", "Try again later. You can still send USDC straight to an address."),
-  over_payment_cap: no("This is more than one BitCorn payment can be.", "Split it into smaller payments."),
-  over_member_day: no(`This would bring your payments through BitCorn to more than $${LIMITS.dollars.aMemberADay.toLocaleString("en-US")} in 24 hours.`, "Pay less now, or try again tomorrow."),
-  over_daily_cap: no("BitCorn's payments have reached today's limit for everyone together.", "Try again tomorrow."),
+  over_payment_cap: no(`One payment through BitCorn can be ${limit(LIMITS.dollars.aPayment)} at most.`),
+  over_member_day: no(`This would bring your payments through BitCorn to more than ${limit(LIMITS.dollars.aMemberADay)} in 24 hours.`, "Pay less now, or try again later."),
+  over_daily_cap: no("BitCorn's payments have reached today's limit for everyone together.", "Try again later."),
   fee_changed: no("BitCorn's fee changed.", "Look at the new figures before you approve."),
   fee_unknown: no("We couldn't read BitCorn's fee, so we can't show you what you'd be agreeing to.", later),
   reverted: { what: "The network turned this payment down.", sent: "returned", next: "Check your balance, then try again." },
