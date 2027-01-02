@@ -961,11 +961,19 @@ type PolicyCardProps = {
   sats?: { dollars: string | undefined; onDollars: (id: string, typed: string | undefined) => void; usdPerBtc: number | null };
   /** Only for a share, stored in ppm and shown in percent: what is typed stands as typed ("62." on the way to 62.5). */
   percent?: { typed: string | null; onTyped: (id: string, typed: string) => void; like: string };
+  /** Only for a card that takes a whole number: what is typed stands as typed while it isn't one. */
+  whole?: { typed: string | undefined; onTyped: (id: string, typed: string | undefined) => void };
 };
+
+/** Null when it isn't a whole number. Commas only between thousands: "5,5" is no 55. An emptied box is 0. */
+function wholeNumber(typed: string): number | null {
+  const bare = typed.trim();
+  return /^(\d*|\d{1,3}(,\d{3})+)$/.test(bare) ? Number(bare.replace(/,/g, "")) : null;
+}
 
 function PolicyCard({
   id, label, meta, value, unit, inputWidth = 150,
-  isEditing, isFocused, onEditRequest, onValueChange, sats, percent,
+  isEditing, isFocused, onEditRequest, onValueChange, sats, percent, whole,
 }: PolicyCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -989,9 +997,15 @@ function PolicyCard({
             ref={inputRef}
             type="text"
             inputMode={percent ? "decimal" : "numeric"}
-            value={percent ? percent.typed ?? percentText(value) : sats?.dollars ?? (value > 0 ? value.toLocaleString() : "0")}
+            value={percent ? percent.typed ?? percentText(value) : whole ? whole.typed ?? String(value) : sats?.dollars ?? (value > 0 ? value.toLocaleString() : "0")}
             onChange={(e) => {
               if (percent) return percent.onTyped(id, e.target.value);
+              if (whole) {
+                const n = wholeNumber(e.target.value);
+                whole.onTyped(id, n === null ? e.target.value : undefined);
+                if (n !== null) onValueChange(id, n);
+                return;
+              }
               const dollars = sats !== undefined && meansDollars(e.target.value);
               sats?.onDollars(id, dollars ? e.target.value : undefined);
               if (dollars) return;
@@ -1007,6 +1021,9 @@ function PolicyCard({
         )}
         {percent?.typed != null && ppmFromPercent(percent.typed) === null && (
           <div className="not-sats" role="alert" style={{ gridColumn: "1 / -1" }}>Type a percentage from 0 to 100, like {percent.like}.</div>
+        )}
+        {whole?.typed !== undefined && (
+          <div className="not-sats" role="alert" style={{ gridColumn: "1 / -1" }}>Type a whole number, like 12.</div>
         )}
       </div>
     );
@@ -1037,7 +1054,9 @@ function FeePolicyPanel() {
   const [feeRate, setFeeRate] = useState(500); // ppm
   // The rate as it is typed, in percent. What can't be read as one isn't saved.
   const [rateTyped, setRateTyped] = useState<string | null>(null);
-  const unreadable = rateTyped !== null && ppmFromPercent(rateTyped) === null;
+  // The fixed amount as it is typed, while it isn't a whole number. It isn't saved either.
+  const [baseTyped, setBaseTyped] = useState<string | undefined>();
+  const unreadable = baseTyped !== undefined || (rateTyped !== null && ppmFromPercent(rateTyped) === null);
   const [loadedBaseFee, setLoadedBaseFee] = useState(1000);
   const [loadedFeeRate, setLoadedFeeRate] = useState(500);
   const [loading, setLoading] = useState(true);
@@ -1070,7 +1089,7 @@ function FeePolicyPanel() {
   }
 
   function cancelEdit() {
-    setBaseFee(loadedBaseFee);
+    setBaseFee(loadedBaseFee); setBaseTyped(undefined);
     setFeeRate(loadedFeeRate); setRateTyped(null);
     setIsEditing(false);
     setFocusedField(null);
@@ -1180,6 +1199,7 @@ function FeePolicyPanel() {
               isFocused={focusedField === "base_fee_msat"}
               onEditRequest={startEdit}
               onValueChange={(_id, v) => setBaseFee(v)}
+              whole={{ typed: baseTyped, onTyped: (_id, typed) => setBaseTyped(typed) }}
             />
             <PolicyCard
               id="fee_rate_ppm"
@@ -1218,11 +1238,11 @@ function FeePolicyPanel() {
 function CapitalPolicyPanel() {
   const [policy, setPolicy] = useState<Record<string, number> | null>(null);
   const [loadedPolicy, setLoadedPolicy] = useState<Record<string, number> | null>(null);
-  // Dollars typed into a limit in sats. The limit itself stays what it was, and nothing is saved meanwhile.
-  const [dollars, setDollars] = useState<Record<string, string | undefined>>({});
+  // What can't be read as a limit: dollars in one in sats, "5.5" in a whole number. The limit itself stays what it was, and nothing is saved meanwhile.
+  const [unread, setUnread] = useState<Record<string, string | undefined>>({});
   // The share as it is typed, in percent. What can't be read as one isn't saved either.
   const [share, setShare] = useState<string | null>(null);
-  const unreadable = Object.values(dollars).some((typed) => typed !== undefined) || (share !== null && ppmFromPercent(share) === null);
+  const unreadable = Object.values(unread).some((typed) => typed !== undefined) || (share !== null && ppmFromPercent(share) === null);
   const usdPerBtc = usableUsd(useNodeRate().rate);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1254,7 +1274,7 @@ function CapitalPolicyPanel() {
 
   function cancelEdit() {
     if (loadedPolicy) setPolicy(loadedPolicy);
-    setDollars({}); setShare(null);
+    setUnread({}); setShare(null);
     setIsEditing(false); setFocusedField(null); setError(null);
   }
 
@@ -1263,6 +1283,8 @@ function CapitalPolicyPanel() {
     setPolicy({ ...policy, [key]: value });
     setSaved(false);
   }
+
+  const handleUnread = (key: string, typed: string | undefined) => setUnread((u) => ({ ...u, [key]: typed }));
 
   function handleShare(key: string, typed: string) {
     setShare(typed);
@@ -1363,8 +1385,9 @@ function CapitalPolicyPanel() {
                 isFocused={focusedField === f.key}
                 onEditRequest={startEdit}
                 onValueChange={handleChange}
-                sats={f.unit === "sats" ? { dollars: dollars[f.key], onDollars: (id, typed) => setDollars((d) => ({ ...d, [id]: typed })), usdPerBtc } : undefined}
+                sats={f.unit === "sats" ? { dollars: unread[f.key], onDollars: handleUnread, usdPerBtc } : undefined}
                 percent={f.unit === "%" ? { typed: share, onTyped: handleShare, like: "62.5" } : undefined}
+                whole={f.unit === "channels" || f.unit === "minutes" ? { typed: unread[f.key], onTyped: handleUnread } : undefined}
               />
             ))}
 

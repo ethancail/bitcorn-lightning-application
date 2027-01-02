@@ -211,7 +211,7 @@ Things that cost hours to find. Read before debugging in that area.
 - **Formatting helpers need null guards:** `fmtSats`, `truncPubkey`, `resolveContactName` receive data from API/SQLite that may be undefined. Crashed historically on `pubkey.slice()` without a guard. Always handle falsy inputs. Reuse existing helpers — don't duplicate truncation logic.
 - **Sync loop must DELETE stale rows, not just upsert:** `persistChannels()` and `persistPeers()` previously used `INSERT OR REPLACE` only — closed channels stayed `active=1` forever. Now they `DELETE WHERE channel_id NOT IN (current IDs)` after upserting.
 - **Umbrel DB requires sudo:** `data/db/` is owned by root. All `sqlite3` commands need `sudo`. Without it, `ls` shows an empty directory.
-- **LND source:** `~/go/pkg/mod/github.com/lightningnetwork/lnd@v0.20.1-beta/` — answer byte-level questions from `rpcserver.go`, noting it may not be the nodes' version.
+- **LND source:** `~/go/pkg/mod/github.com/lightningnetwork/lnd@v0.20.1-beta/` — answer byte-level questions from `rpcserver.go`, noting it may not be the nodes' version. The texts `lndHealth.ts` names faults by were recorded on 0.20.0 and 0.21.8 (`scripts/lnd-fault-probe.mjs`).
 
 ### Payments
 

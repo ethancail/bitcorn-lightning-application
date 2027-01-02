@@ -76,6 +76,7 @@ import { getLndVersion, nodeUpdateNoticeText, parseLndVersion } from "./lightnin
 import { appUpdateNoticeText, getLatestAppRelease, newerAppRelease, startAppReleaseCheck } from "./appRelease";
 import { runTimeoutBoundLndProbe } from "./lightning/lndProbeRoute";
 import { knownPeerNames } from "./utils/peer-name";
+import { queryNumber } from "./utils/query-number";
 import { normalizeAlias, validateAliasFormat, lndDefaultAlias } from "./profile/aliasValidation";
 import { getMemberProfile, recordAliasIntent, markAliasApplied, clearMemberAliasRow, setBitcornName } from "./profile/profileStore";
 import { normalizeBitcornName, validateBitcornName } from "./profile/nameValidation";
@@ -563,6 +564,9 @@ async function gateRequest(
 ): Promise<void> {
   const method = req.method ?? "";
   const url = req.url ?? "";
+
+  // First, so that the refusals below carry it too.
+  res.setHeader("X-Content-Type-Options", "nosniff");
 
   // PUBLIC NAMES REACH THREE ROUTES. Port 3101 has no caller authentication: the
   // LAN and tailnet are the login. So a request by any other name, whether the
@@ -2558,8 +2562,7 @@ async function dispatchRequest(
       const node = getNodeInfo();
       assertTreasury(node?.node_role);
       const url = new URL(req.url ?? "", "http://localhost");
-      const limitParam = url.searchParams.get("limit");
-      const limit = Math.min(500, Math.max(1, parseInt(limitParam ?? "50", 10) || 50));
+      const limit = Math.min(500, Math.max(1, queryNumber(url, "limit", 50) || 50));
       const executions = getRebalanceExecutions(limit);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(executions));
@@ -2766,8 +2769,7 @@ async function dispatchRequest(
       const node = getNodeInfo();
       assertTreasury(node?.node_role);
       const url = new URL(req.url ?? "", "http://localhost");
-      const limitParam = url.searchParams.get("limit");
-      const limit = Math.min(500, Math.max(1, parseInt(limitParam ?? "50", 10) || 50));
+      const limit = Math.min(500, Math.max(1, queryNumber(url, "limit", 50) || 50));
       const executions = getRotationExecutions(limit);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(executions));
@@ -3153,7 +3155,7 @@ async function dispatchRequest(
     try {
       const urlObj = new URL(req.url, `http://localhost`);
       const channelId = urlObj.searchParams.get("channelId") ?? "";
-      const limit = urlObj.searchParams.has("limit") ? Number(urlObj.searchParams.get("limit")) : undefined;
+      const limit = queryNumber(urlObj, "limit", undefined);
       if (!channelId) {
         res.writeHead(400, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "channelId query param required" }));
@@ -4008,8 +4010,8 @@ async function dispatchRequest(
       const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
       const direction = url.searchParams.get("direction") ?? undefined;
       const status = url.searchParams.get("status") ?? undefined;
-      const limit = url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined;
-      const offset = url.searchParams.has("offset") ? Number(url.searchParams.get("offset")) : undefined;
+      const limit = queryNumber(url, "limit", undefined);
+      const offset = queryNumber(url, "offset", undefined);
 
       const payments = getNetworkPayments({ direction, status, limit, offset });
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -4315,8 +4317,11 @@ async function dispatchRequest(
           return;
         }
 
-        sets.push("updated_at = ?");
-        params.push(Date.now());
+        // Later than created_at means the owner chose the name (utils/peer-name.ts), and the page sends it with every edit.
+        if (parsed.name !== undefined && parsed.name.trim() !== target.name.trim()) {
+          sets.push("updated_at = ?");
+          params.push(Date.now());
+        }
         params.push(target.id);
 
         // One row, by id: a case twin is never touched.
@@ -5329,8 +5334,8 @@ async function dispatchRequest(
     }
     try {
       const url = new URL(req.url, "http://localhost");
-      const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get("limit") ?? "50", 10)));
-      const offset = Math.max(0, parseInt(url.searchParams.get("offset") ?? "0", 10));
+      const limit = Math.min(200, Math.max(1, queryNumber(url, "limit", 50)));
+      const offset = Math.max(0, queryNumber(url, "offset", 0));
       const statusFilter = url.searchParams.get("status");
       const params: Array<string | number> = [];
       let where = "";

@@ -370,6 +370,25 @@ describe("PATCH refuses a blank or non-text name", () => {
   });
 });
 
+// Catches a name the node chose itself passing for the owner's own, on the form that pays, after a
+// tag or note edit. The Contacts page sends the name with every edit.
+describe("PATCH moves the date that makes an imported name the owner's own", () => {
+  const updatedAt = (id: number) => (db.prepare("SELECT updated_at FROM contacts WHERE id = ?").get(id) as { updated_at: number }).updated_at;
+
+  it("not when the tag and the note change and the name comes along unchanged", async () => {
+    const id = seedContact(LOWER, "auto", "Announced", null);
+    expect((await patch(LOWER, { name: "Announced", notes: "Pays late", tags: ["farmer"] })).status).toBe(200);
+    expect(rowById(id)!.tags).toBe("farmer");
+    expect(updatedAt(id)).toBe(0);
+  });
+
+  it("when the name itself changes", async () => {
+    const id = seedContact(LOWER, "auto", "Announced", null);
+    expect((await patch(LOWER, { name: "Smith Farm" })).status).toBe(200);
+    expect(updatedAt(id)).toBeGreaterThan(0);
+  });
+});
+
 describe("DW-17: a parameter that fails to URL-decode gets 404, and the API keeps serving", () => {
   // A malformed percent-escape: decodeURIComponent cannot decode it.
   const UNDECODABLE = "/api/contacts/%E0%A4%A";

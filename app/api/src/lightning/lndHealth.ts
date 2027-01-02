@@ -154,8 +154,9 @@ export function grpcStatusCode(err: unknown): number | null {
 // connect/file problem before any macaroon-text auth rule runs. Getting that
 // order wrong reports a missing file as a rejected credential.
 //
-// ⚠ OBSERVED ON REAL LND (regtest, 0.20.0-beta commit b9ea7070, 2026-08-18):
-// THIS VERSION RETURNS gRPC 2 UNKNOWN FOR EVERY CREDENTIAL FAULT. It emits
+// ⚠ OBSERVED ON REAL LND (regtest): 0.20.0-beta commit b9ea7070, 2026-08-18,
+// and again on 0.21.8-beta, 2027-01-01, with the same codes and words.
+// BOTH RETURN gRPC 2 UNKNOWN FOR EVERY CREDENTIAL FAULT. They emit
 // neither 7 PERMISSION_DENIED nor 16 UNAUTHENTICATED. Observed details:
 //   under-scoped macaroon, getChannels : code 2, "permission denied"
 //   foreign macaroon                   : code 2, "verification failed: signature
@@ -164,19 +165,27 @@ export function grpcStatusCode(err: unknown): number | null {
 //   not a macaroon at all              : code 2, "cannot determine data format
 //                                        of binary-encoded macaroon"
 //   closed port                        : code 14, ECONNREFUSED text
+// On 0.21.8-beta only, not tried on 0.20.0-beta:
+//   expired macaroon                   : code 2, "caveat "time-before …" not
+//                                        satisfied: macaroon has expired"
+//   another node's tls.cert            : code 14, "self-signed certificate" text
+//   LND restarting                     : code 2, "channel event store shutting
+//                                        down", "waiting to start, RPC services
+//                                        not available", "wallet locked, unlock
+//                                        it to enable full RPC access", "the RPC
+//                                        server is in the process of starting
+//                                        up, …"; code 14 in between
 //
-// So on this version THE TEXT RULES BELOW ARE THE ONLY THING SEPARATING auth
+// So on these versions THE TEXT RULES BELOW ARE THE ONLY THING SEPARATING auth
 // FROM permission, and the numeric 7/16 branches are unexercised — retained
-// for versions that do emit them. Every observed string matched these patterns
-// UNCHANGED; no regex was adjusted as a result of the regtest. Leaving gRPC 2
-// unmapped in the numeric switch is what makes this work.
+// for versions that do emit them. Leaving gRPC 2 unmapped in the numeric switch
+// is what makes this work.
 //
 // ⚠ Residual exposure: gRPC 2 with wording none of these patterns recognise
 // falls to `malformed` — wrong KIND, though `detail` is still preserved. A
 // different LND version wording these differently would land there. This repo
-// does not pin LND (Umbrel owns that container), so the treasury and
-// member-node versions are UNKNOWN and these strings are NOT confirmed against
-// production LND. Re-derive with the harness recorded in the commit message.
+// does not pin LND (Umbrel owns that container), and these strings were never
+// read from a production node. Re-derive with scripts/lnd-fault-probe.mjs.
 
 /** The app's own pre-flight failures (getLndClient in lnd.ts). Checked FIRST. */
 const APP_OWN_RE = /LND files not available|Failed to initialize LND client/i;
@@ -186,9 +195,9 @@ const APP_OWN_RE = /LND files not available|Failed to initialize LND client/i;
  *  within the 3 seconds. A socket's own "connect ETIMEDOUT" is not this. */
 const UNRESPONSIVE_RE = /ETIMEDOUT: .+ exceeded \d+ms deadline/;
 
-/** Transport-level failure signatures, and LND answering (gRPC 2) that it is still starting. */
+/** Transport-level failure signatures, and LND answering (gRPC 2) that it is on its way down or up. */
 const CONNECTIVITY_RE =
-  /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|FailedToConnect|No connection established|\b14 UNAVAILABLE\b|UNAVAILABLE|in the process of starting up/i;
+  /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|FailedToConnect|No connection established|\b14 UNAVAILABLE\b|UNAVAILABLE|shutting down|waiting to start|wallet locked|in the process of starting up/i;
 
 /** Authenticated-but-refused. Checked BEFORE the auth rules: more specific. */
 const PERMISSION_RE = /permission denied|not authorized to access|PermissionDenied/i;
